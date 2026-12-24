@@ -17,12 +17,12 @@ Platform for everyday town problems so citizens report once, avoid duplicates, a
 ## Glossary
 | Word | Meaning |
 |---|---|
-| Report | A citizen submission for an everyday town issue—strictly limited to sanitation (full/damaged bins, delayed collection, bag buildup, small recurring waste), electricity (unlit/damaged streetlight), or general maintenance (blocked storm drains, minor outdoor leaks, broken park bench, fallen street sign) submitted with a photo, area, and 1–5 Discomfort Score, and assigned a system-generated unique case ID |
+| Report | A citizen submission for an everyday town issue in an allowed category, given a unique case ID . |
 | Confirm | Linking a citizen's confirmation to an existing open report in the same area via its case ID without a new photo or duplicate record—to boost priority and update the queue estimate |
 | Suggested Triage | Advisory system sorting (category, urgency, department) that never dispatches a task without city clerk approval |
 | Proof of Closure | Mandatory rule blocking report closure until an "after" photo is uploaded and approved by a city clerk against the "before" photo |
 | Queue Estimate | Approximate count of open reports ahead in the same department, shown for transparency rather than as a fixed deadline |
-| Discomfort Score | A 1–5 rating chosen by the citizen (1 = visual issue or minor defect; 2–3 = clear nuisance or repeated confirmations in the same area; 4–5 = direct safety hazard or public service outage), used as one signal alongside issue type, duplicates, and clerk review |
+
 
 ## Not our goals
 - Not for major construction or capital budgets (no full street paving, new networks, or tenders).

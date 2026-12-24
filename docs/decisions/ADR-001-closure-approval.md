@@ -3,8 +3,7 @@
 Date: 2026-12-23 · Status: accepted · Decided by: Project lead with city clerk
 
 ## Context
-// have to change the rate 
-Before this system, about 1 in 4 closed complaints had no proof of repair, and citizens found broken lamps still dark after being marked "done".
+Before this system, closed complaints had no required photo proof of repair, and citizens sometimes found broken lamps still dark after being marked "done".
 
 ## Decision
 A report moves to `Closed` ONLY when an "after" photo is uploaded and a city clerk approves it. Missing or unclear photos keep the report open.
@@ -19,5 +18,4 @@ A report moves to `Closed` ONLY when an "after" photo is uploaded and a city cle
 
 ## Consequences
 - Every completed task waits briefly in clerk review until a clear "after" photo is checked.
-//have to review it 
-- Revisit after the North Zone pilot if photo reviews create a backlog.
+- Revisit after the first 30 days of use if photo reviews create a clerk backlog.
