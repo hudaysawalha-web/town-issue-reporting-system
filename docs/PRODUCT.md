@@ -10,15 +10,15 @@ Arabic platform for everyday town problems so citizens report once, avoid duplic
 | Who | What they need |
 |---|---|
 | Citizens | A single, easy way to report or confirm neighborhood issues without repeating complaints, plus clear visibility into their queue estimate and visible proof that the problem was actually fixed |
-| City Clerks | Relief from manual duplicate sorting, full control over which tasks get dispatched, and reliable visual proof before closing any case (`ADR-001`) |
+| City Clerks | Relief from manual duplicate sorting, full control over which tasks get dispatched, and reliable visual proof before closing any report (`ADR-001`) |
 | Field Repair Teams | Prioritized field tasks and a simple way to submit "after" photos plus severity-match feedback |
 
 
 ## Glossary
 | Word | Meaning |
 |---|---|
-| Report | A citizen submission for an everyday town issue in an allowed category, given a unique case ID . |
-| Confirm | Linking a citizen's confirmation to an existing open report in the same area via its case ID without a new photo or duplicate record to boost priority and update the queue estimate |
+| Report | A citizen submission for an everyday town issue in an allowed category, given a unique report ID (e.g., `REP-001`). |
+| Confirm | Linking a citizen's confirmation to an existing open report in the same area via its report ID without a new photo or duplicate record to boost priority and update the queue estimate |
 | Suggested Triage | Advisory system sorting (category, urgency, department) that never dispatches a task without city clerk approval |
 | Proof of Closure | Mandatory rule blocking report closure until an "after" photo is uploaded and approved by a city clerk against the "before" photo |
 | Queue Estimate | Approximate count of open reports ahead in the same department, shown for transparency rather than as a fixed deadline |

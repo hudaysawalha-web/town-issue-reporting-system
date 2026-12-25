@@ -10,7 +10,7 @@ A web tool for citizens, city clerks, and repair teams to report, confirm, sort,
 5. Never store secrets, passwords, keys, or real personal data; use invented test data.
 6. Never build features or screens without an approved spec and matching tests.
 7. Never close a report without an "after" photo and city clerk approval (`ADR-001`).
-8. Never invent case IDs, queue counts, repair dates, or unverified facts; ask if missing.
+8. Never invent report IDs, queue counts, repair dates, or unverified facts; ask if missing.
 
 ## Where to find things
 | Topic | File |

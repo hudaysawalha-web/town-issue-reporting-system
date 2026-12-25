@@ -3,18 +3,18 @@
 Status: approved ·  Owner: Project Owner · Decisions: ADR-001, ADR-002, ADR-003
 
 ## North Star
-A citizen submits a new everyday report or confirms an open report in their area, and receives a unique case ID plus a queue estimate or is immediately told to call emergency services or visit the municipality office if outside scope.
+A citizen submits a new everyday report or confirms an open report in their area, and receives a unique report ID plus a queue estimate or is immediately told to call emergency services or visit the municipality office if outside scope.
 
 ## User stories
-- As a citizen with a verified phone, I want to submit a new neighborhood issue with photos, area, category, an issue preset from R1, and a 1–5 Discomfort Score so it enters suggested triage with a case ID and queue estimate.
-- As a citizen, I want to see open reports with photos in my area so I can confirm an existing case ID instead of creating a duplicate.
+- As a citizen with a verified phone, I want to submit a new neighborhood issue with photos, area, category, an issue preset from R1, and a 1–5 Discomfort Score so it enters suggested triage with a report ID and queue estimate.
+- As a citizen, I want to see open reports with photos in my area so I can confirm an existing report ID instead of creating a duplicate.
 - As a citizen, I want to edit or withdraw my report while it is still in suggested triage.
 - As a citizen submitting an out-of-scope or life-safety issue, I want an immediate clear warning so I know whether to visit the municipality office or call emergency services.
 
 ## Rules
 - R1 Allowed categories: Sanitation (full/damaged bins, delayed collection, bag buildup, small recurring waste), Electricity (unlit/damaged streetlight), General Maintenance (blocked storm drains, minor outdoor leaks, broken park bench, fallen street sign).
 - R2 Required fields for a new report: A report submission requires a verified phone number (`05` followed by 8 digits), the citizen's four-part full name, area, category, an R1 issue preset, a 1–5 Discomfort Score, and 1–5 valid photos.
-- R3 Duplicate Confirmation & Self-Confirmation Guard: Entering an area shows open reports with photos and case IDs in that area so citizens can confirm an existing report to increment confirmations and boost priority without uploading a new photo. The citizen who submitted a report cannot confirm their own report.
+- R3 Duplicate Confirmation & Self-Confirmation Guard: Entering an area shows open reports with photos and report IDs in that area so citizens can confirm an existing report to increment confirmations and boost priority without uploading a new photo. The citizen who submitted a report cannot confirm their own report.
 - R4 Blocked requests: Non-emergency out-of-scope requests direct the citizen to visit the municipality; life-safety hazards are blocked with emergency numbers (police, ambulance, fire); 
 - R5 Triage and status: Valid reports keep a sequential report ID in internal suggested triage until clerk approval; blocked items log their rule ID internally; citizen UI (`R8`, including "بلاغاتي") shows status tracking only, with no raw triage labels, queues, or clerk lists.
 - R6 Internal sorting windows from submission: High (`4–5`: street-level outage or blockage affecting movement) alert at 3h / review in 4h; Medium (`2–3`: clear nuisance or repeated confirmations) alert at 36h / review in 72h; Low (`1`: minor visual defect) alert at 5d / review in 7d. These windows are used strictly internally to prioritize and order reports in the system queue and are never shown in citizen, clerk, or field repair team interfaces.
@@ -27,7 +27,7 @@ A citizen submits a new everyday report or confirms an open report in their area
 - Invalid or corrupt photo (`R2`): `"ملف الصورة غير صالح. يرجى رفع صورة صحيحة."`
 - Out-of-scope non-emergency (`R4`, `R6`): `"تم حظر الطلب : هذا الطلب خارج نطاق البلاغات الإلكترونية. يرجى مراجعة مكتب البلدية شخصياً."`
 - Life-safety hazard (`R5`, `R6`): `"تم حظر الطلب : خطر يهدد السلامة العامة. لا تنتظر في الدور — اتصل فوراً بخدمات الطوارئ (الشرطة، الإسعاف، الدفاع المدني)."`
-- Valid submission / confirmation (`R3`, `R6`): `"تم الحفظ في الفرز المقترح. رقم البلاغ: <CASE-ID>. الوقت التقديري للدور: <ESTIMATE>."`
+- Valid submission / confirmation (`R3`, `R6`): `"تم الحفظ في الفرز المقترح. رقم البلاغ: <REP-ID>. الوقت التقديري للدور: <ESTIMATE>."`
 Missing issue preset (R2): "يرجى اختيار وصف المشكلة من القائمة قبل إرسال البلاغ."
 
 ## Acceptance criteria

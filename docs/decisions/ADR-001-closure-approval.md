@@ -10,11 +10,11 @@ A report moves to `Closed` ONLY when an "after" photo is uploaded and a city cle
 
 ## Why
 - Gives citizens visual proof that the issue was fixed on site.
-- Keeps a city clerk accountable for every closed case.
+- Keeps a city clerk accountable for every closed report.
 
 ## Options we rejected
 - Auto-close when the repair team marks done — fast, but risks closing unfixed problems.
-- Citizen-only approval — leaves fixed cases open forever if citizens do not reply.
+- Citizen-only approval — leaves fixed reports open forever if citizens do not reply.
 
 ## Consequences
 - Every completed task waits briefly in clerk review until a clear "after" photo is checked.
