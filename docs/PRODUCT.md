@@ -1,7 +1,7 @@
 # Product Overview — Town Issue Reporting System
 
 ## The problem 
-Until December 2026 citizens reported everyday issues (overflowing bins, broken streetlights, minor leaks, and small street defects) through scattered Facebook posts, phone calls, and verbal messages. City clerks spent hours sorting duplicate complaints by hand —often seeing 15 separate messages about the same bin without area grouping— while citizens waited without knowing if their report was received, when its turn would come, or seeing proof that it was fixed.
+Until December 2026 citizens reported everyday issues (overflowing bins, broken streetlights, minor leaks, and small street defects) through scattered Facebook posts, phone calls, and verbal messages. City clerks spent hours sorting duplicate complaints by hand often seeing 15 separate messages about the same bin without area grouping— while citizens waited without knowing if their report was received, when its turn would come, or seeing proof that it was fixed.
 
 ## North Star
 Arabic platform for everyday town problems so citizens report once, avoid duplicates, and follow their issue until a verified photo proves it is fixed.
@@ -17,7 +17,7 @@ Arabic platform for everyday town problems so citizens report once, avoid duplic
 ## Glossary
 | Word | Meaning |
 |---|---|
-| Report | A citizen submission for an everyday town issue in an allowed category, given a unique report ID (e.g., `REP-001`). |
+| Report | A citizen submission for an everyday town issue in an allowed category, given a unique report ID. |
 | Confirm | Linking a citizen's confirmation to an existing open report in the same area via its report ID without a new photo or duplicate record to boost priority and update the queue estimate |
 | Suggested Triage | Advisory system sorting (category, urgency, department) that never dispatches a task without city clerk approval |
 | Proof of Closure | Mandatory rule blocking report closure until an "after" photo is uploaded and approved by a city clerk against the "before" photo |

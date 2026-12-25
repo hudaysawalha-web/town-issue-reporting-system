@@ -3,10 +3,10 @@
 Status: approved ·  Owner: Project Owner · Decisions: ADR-001, ADR-002, ADR-003
 
 ## North Star
-A citizen submits a new everyday report or confirms an open report in their area, and receives a unique report ID plus a queue estimate or is immediately told to call emergency services or visit the municipality office if outside scope.
+A citizen submits a new everyday report or confirms an open report in their area, and receives a unique report ID or is immediately told to call emergency services or visit the municipality office if outside scope.
 
 ## User stories
-- As a citizen with a verified phone, I want to submit a new neighborhood issue with photos, area, category, an issue preset from R1, and a 1–5 Discomfort Score so it enters suggested triage with a report ID and queue estimate.
+- As a citizen with a verified phone, I want to submit a new neighborhood issue with photos, area, category, an issue preset from R1, and a 1–5 Discomfort Score so it enters suggested triage with a report ID .
 - As a citizen, I want to see open reports with photos in my area so I can confirm an existing report ID instead of creating a duplicate.
 - As a citizen, I want to edit or withdraw my report while it is still in suggested triage.
 - As a citizen submitting an out-of-scope or life-safety issue, I want an immediate clear warning so I know whether to visit the municipality office or call emergency services.
@@ -21,14 +21,14 @@ A citizen submits a new everyday report or confirms an open report in their area
 - R7 Edit and withdraw: Citizens can edit or withdraw a report while in suggested triage; clerk approval locks both.
 - R8  Localization and layout: All citizen-facing screens, labels, presets, and notices use Arabic `RTL` and adapt responsively to mobile and desktop screens.
 
-## Exact messages 
+## Exact messages
 - Missing photo (`R2`): `"يرجى إضافة صورة واحدة على الأقل قبل إرسال البلاغ."`
 - Too many photos (`R2`): `"الحد الأقصى المسموح به هو 5 صور."`
 - Invalid or corrupt photo (`R2`): `"ملف الصورة غير صالح. يرجى رفع صورة صحيحة."`
-- Out-of-scope non-emergency (`R4`, `R6`): `"تم حظر الطلب : هذا الطلب خارج نطاق البلاغات الإلكترونية. يرجى مراجعة مكتب البلدية شخصياً."`
-- Life-safety hazard (`R5`, `R6`): `"تم حظر الطلب : خطر يهدد السلامة العامة. لا تنتظر في الدور — اتصل فوراً بخدمات الطوارئ (الشرطة، الإسعاف، الدفاع المدني)."`
-- Valid submission / confirmation (`R3`, `R6`): `"تم الحفظ في الفرز المقترح. رقم البلاغ: <REP-ID>. الوقت التقديري للدور: <ESTIMATE>."`
-Missing issue preset (R2): "يرجى اختيار وصف المشكلة من القائمة قبل إرسال البلاغ."
+- Missing issue preset (`R2`): `"يرجى اختيار وصف المشكلة من القائمة قبل إرسال البلاغ."`
+- Out-of-scope non-emergency (`R4`, `R5`): `"تم حظر الطلب : هذا الطلب خارج نطاق البلاغات الإلكترونية. يرجى مراجعة مكتب البلدية شخصياً."`
+- Life-safety hazard (`R4`, `R5`): `"تم حظر الطلب : خطر يهدد السلامة العامة. لا تنتظر في الدور — اتصل فوراً بخدمات الطوارئ (الشرطة، الإسعاف، الدفاع المدني)."`
+- Valid submission / confirmation (`R3`, `R5`): `"تم الحفظ. رقم البلاغ: <REP-ID>. الحالة: قيد المراجعة."`
 
 ## Acceptance criteria
 - AC1 Given a valid new report with a verified phone number (`05` followed by 8 digits), four-part full name, area, category, selected R1 issue preset, 1–5 Discomfort Score, and 1 photo, when the citizen submits it, then it is saved in internal suggested triage with a sequential report ID and status tracking (R1, R2, R5, ADR-002).
