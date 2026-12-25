@@ -1,9 +1,9 @@
 # ADR-001 — Require clerk approval and "after" photo before closing a report
 
-Date: 2026-12-23 · Status: accepted · Decided by: Project lead with city clerk
+Date: 2026-12-23 · Status: accepted · Decided by: Project Owner
 
 ## Context
-Before this system, closed complaints had no required photo proof of repair, and citizens sometimes found broken lamps still dark after being marked "done".
+Before this system, closed complaints had no required photo proof of repair. Citizens sometimes found broken lamps still dark after being marked "done", or could not tell if an issue was fixed without going back to the area to check in person.
 
 ## Decision
 A report moves to `Closed` ONLY when an "after" photo is uploaded and a city clerk approves it. Missing or unclear photos keep the report open.

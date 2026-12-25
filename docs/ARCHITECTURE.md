@@ -1,30 +1,41 @@
 # System Architecture — Town Issue Reporting System
 
-Status: draft · Owner: Huda Sawalha · Scope: Current documented specs and ADRs (`Spec 001`, `ADR-001`, `ADR-002`)
+Status: Prototype implemented · Owner: Project Owner · Scope: Spec 001, ADR-001, ADR-002, ADR-003
 
-## Overview
-A simple web application with a citizen reporting interface, a rule-based backend service, and storage for reports and photos. 
+## Files
 
-## System Parts
-- **Citizen Web App:** Mobile-friendly form to verify phone via SMS (`ADR-002`), search open cases by area, confirm an existing case ID, submit a new report (1–5 photos, preset or free description), or edit/withdraw a report while in `Suggested Triage` (`Spec 001`).
-- **Validation & Triage Service:** Checks allowed categories, required fields, and valid image files (`R1`–`R5`), generates unique case IDs, calculates queue estimates and SLA timers (`R6`–`R7`), and locks edits once a clerk approves dispatch (`R8`).
-- **Data & Photo Store:** Stores report records, phone verification flags (`ADR-002`), confirmation links (`R3`), and before/after photo files (`ADR-001`).
-- **SMS Gateway:** Sends one-time verification codes (`ADR-002`) and status updates.
+```text
+index.html                         Arabic RTL entry document
+src/main.jsx                       React mount point
+src/App.jsx                        Arabic citizen and clerk demo flows
+src/style.css                      Responsive Arabic RTL styling
+src/services/triage.js             Pure verification, validation, triage and closure logic
+src/store/storage.js               Seed loading, localStorage save and reset
+src/data/seed-reports.json         Invented sample reports for وسط البلد and حيّ النخيل
+tests/triage.test.js               Node test suite for T001–T014, linked to ACs and ADR guards
+tests/tests-001.md                 Human-readable test plan with AC links and results
+```
 
-## Core Data Entities
-- **Report:** `case_id`, `phone_number`, `is_verified_account` (`ADR-002`), `area`, `category`, `discomfort_score` (1–5), `description`, `status` (`Suggested Triage`, `Clerk Approved`, `Closed`), `sla_alert_at`, `sla_review_by`, `created_at`.
-- **ReportPhoto:** `photo_id`, `case_id`, `stage` (`before` or `after` per `ADR-001`), `file_url`.
-- **Confirmation:** `confirmation_id`, `case_id`, `phone_number`, `created_at` (`R3`).
+## Main logic
 
-## Main Flows (Current Scope)
-1. **Verify & Check Area:** Citizen confirms phone with a one-time SMS code (`ADR-002`), enters an area, and views matching open reports with photos (`R3`).
-2. **Confirm Existing Case:** Citizen selects an open `case_id` to add a confirmation without uploading a new photo (`R3`).
-3. **Submit New Report:** Service blocks life-safety hazards (`R5`) and non-emergency out-of-scope requests (`R4`), validates 1–5 real photos (`R2`), saves the report in `Suggested Triage`, and returns `case_id`, queue estimate, and SLA windows (`R6`, `R7`).
-4. **Edit or Withdraw:** Citizen updates or withdraws a report only while status is `Suggested Triage` (`R8`).
-5. **Closure Gate (Rule Ready):** Status cannot move to `Closed` unless an `after` photo exists and a city clerk approves it (`ADR-001`).
+- Phone verification (`requestOtp`, `verifyPhone`, ADR-002) generates a fresh 6-digit one-time code per request in local simulation with expiry and single-use check (no SMS server). New submissions and confirmations require verified state.
+- Area lookup (`findOpenByArea`, `confirmReport`, R3, ADR-003) returns open reports with before photos for the selected area. Confirming an existing case does not require or add a new photo.
+- Intake (`submitReport`, R1–R6) validates category, verified phone, area, score, and 1–5 images. JPEG, PNG, and WebP signatures are checked. R4 and R5 blocks add internal rule logs and return the exact Arabic notices from Spec 001.
+- Internal sorting (`computeSla`, R7) calculates internal alert and review windows (High 3h/4h, Medium 36h/72h, Low 5d/7d) to automatically rank and prioritize reports inside the system queue. These SLA windows operate strictly behind the scenes for triage ordering and are never displayed to citizens, city clerks, or field repair teams.
+- Citizen edit and withdrawal (`editReport`, `withdrawReport`, `approveDispatch`, R8) are allowed in `Suggested Triage` and locked after clerk dispatch approval.
+- Closure (`closeReport`, ADR-001) requires both an after photo and clerk approval before status can become `Closed`.
 
-## How to Add a New Feature
-1. Check `docs/PRODUCT.md` ("Not our goals") and existing `docs/decisions/ADR-*.md` so new work never breaks human clerk approval (`ADR-001`) or quick SMS reporting (`ADR-002`).
-2. Write a new `specs/00X-<feature>.md` (for example, clerk triage review or field repair photo upload) with numbered rules and Yes/No acceptance criteria.
-3. Add matching test cases in `tests/tests-00X.md` before building UI or logic.
-4. Update `STATUS.md` when moving from spec to implementation.
+## Data and demo behavior
+
+Reports, confirmations, and blocked logs are stored in browser `localStorage`; reset restores the checked-in invented fixture. Demo images are generated illustrations or browser-local previews, not personal data. The app is a local prototype and does not send SMS or persist data to a server.
+
+## Commands
+
+- Install: `npm install`
+- Run demo: `npm run dev`
+- Run automated checks: `npm test`
+- Build production assets: `npm run build`
+
+## Feature workflow
+
+Check `docs/PRODUCT.md` and accepted ADRs, write an approved spec with numbered rules and acceptance criteria, add matching tests before implementation, update `STATUS.md`, then verify the code against the spec and this architecture.

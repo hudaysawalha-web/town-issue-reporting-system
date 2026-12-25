@@ -1,7 +1,7 @@
 # ADR-003 — Area-Based Duplicate Check and Report Confirmation
 
-- Status: Draft
-- Date: 2026-12-24
+
+Date: 2026-12-24 · Status: accepted · Decided by: Project Owner
 
 ## Context
 Citizens often report the same neighborhood issue more than once. Duplicate tickets create extra sorting work for city clerks, while forcing a citizen to take a new photo for an already reported street issue adds unnecessary friction.

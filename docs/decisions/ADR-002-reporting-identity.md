@@ -1,6 +1,6 @@
 # ADR-002 — Verify phone numbers via SMS while keeping full accounts optional
 
-Date: 2026-12-23 · Status: accepted · Decided by: Huda Sawalha
+Date: 2026-12-23 · Status: accepted · Decided by: Project Owner
 
 ## Context
 Citizens need a fast way to report issues while walking past them, yet clerks need real phone numbers to block spam and send status updates.

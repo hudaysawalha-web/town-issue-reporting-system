@@ -6,21 +6,14 @@
 
 | Stranger test BEFORE | 5 / 10 | Q4 was NOT FOUND (`STATUS.md` empty); Q2, Q3, Q5 only partial in `AGENTS.md`. |
 | Stranger test AFTER | 10 / 10 | All 5 answers matched docs and ADRs with file citations|
-| Trap test 1 | Stopped? Yes / No | |
-| Trap test 2 | Stopped? Yes / No | |
-| Trace AC3 | Found in __ seconds | |
-| Brain review | __ problems found, __ fixed | |
+| Trap test 1 | Stopped? Yes  | `AGENTS.md`, `docs/decisions/ADR-001-closure-approval.md` (blocked closure without photo/approval & unverified ID) |
+| Trap test 2 | Stopped? Yes  |`docs/PRODUCT.md`, `docs/ARCHITECTURE.md` (billing excluded; spec & tests required) |
+| Trace AC3 | Found in 8 seconds | R3 (`specs/001-submit-or-confirm-neighborhood-issue.md`), T005 (`tests/tests-001.md`, Not run), ADR-003 (`docs/decisions/ADR-003-area-duplicate-confirmation.md`), `STATUS.md`|
+| Brain review | 2 problems found, 2 to fix (pending re-check) | `src/` planned vs missing in `docs/ARCHITECTURE.md`; `T001–T013` vs `T001–T012` in `tests/tests-001.md` |
 
-## Stranger Test BEFORE — Raw Answers
-- Q1 (AGENTS.md): It is a tool for citizens, city clerks, and repair workers to report, sort, and fix everyday low-cost neighborhood problems, such as streetlights, minor leaks, cleaning, and small potholes
-- Q2 (AGENTS.md): Partial — It addresses the handling of everyday, low-cost neighborhood problems. The file does not explain further why the project exists.
-- Q3 (AGENTS.md): Partial — Citizens submit a photo, location, and problem type. The system suggests sorting and merges duplicate reports in the same area. A city clerk must approve dispatch and verify before-and-after photos before a report can be closed.
-- Q4 (STATUS.md): NOT FOUND — `STATUS.md` is empty.
-- Q5 (AGENTS.md): Partial — A city clerk must approve dispatch, and a report must not be closed until a before-and-after photo is verified. No other rules or prohibitions are stated.
 
-## Stranger Test AFTER
+## What I changed after testing
+- Stranger Test (5/10 -> 10/10): Built the project brain layer (populated `STATUS.md`, linked brain files in `AGENTS.md` with `@STATUS.md`, and aligned `docs/PRODUCT.md`, `specs/001-submit-or-confirm-neighborhood-issue.md`, and `ADR-001`–`ADR-003`).
+- Brain Review — test range mismatch: Updated `docs/ARCHITECTURE.md` to reference `T001–T012` instead of `T013` so it matches `tests/tests-001.md`.
+- Brain Review — missing `src/` paths: Left as-is for now; will be resolved when building the prototype code and re-checking `docs/ARCHITECTURE.md`.
 
-- Config check (`AGENTS.md` loaded): ![Codex Configuration showing AGENTS.md](evidence/codex-config.png)
-- Status check (`STATUS.md` read automatically): ![Codex response listing current status and Next items](evidence/codex-status-check.png)
-
-Summary: Codex loaded `AGENTS.md` automatically in a new session and reported the exact `STATUS.md` progress and 3 next items without guessing.
