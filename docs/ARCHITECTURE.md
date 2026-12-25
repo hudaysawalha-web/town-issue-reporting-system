@@ -1,33 +1,42 @@
 # System Architecture — Town Issue Reporting System
 
-Status: Prototype implemented · Owner: Project Owner · Scope: Spec 001, ADR-001, ADR-002, ADR-003
+Status: Prototype implemented · Owner: Project Owner · Scope: Spec 001, ADR-001, ADR-002, ADR-003, ADR-004
 
 ## Files
 
-```text
+```
 index.html                         Arabic RTL entry document
 src/main.jsx                       React mount point
-src/App.jsx                        Arabic citizen and clerk demo flows
-src/style.css                      Responsive Arabic RTL styling
-src/services/triage.js             Pure verification, validation, triage and closure logic
-src/store/storage.js               Seed loading, localStorage save and reset
-src/data/seed-reports.json         Invented sample reports for وسط البلد and حيّ النخيل
+src/App.jsx                        3-step Arabic RTL citizen wizard, Navbar/Hero, and "بلاغاتي" modal
+src/style.css                      Tailwind CSS and Arabic RTL styling
+src/services/api.js                Frontend HTTP client calling `/api/*` endpoints
+src/services/triage.js             Shared validation, triage, SLA, and closure rules
+server/index.js                    Express HTTP server serving `/api/*` and uploaded images
+server/store.js                    Local JSON/SQLite persistence for reports, OTPs, and blocked logs
+server/data/                       Runtime database file (gitignored, starts empty)
+server/uploads/                    Uploaded report photos on disk (gitignored)
+src/data/seed-reports.json         Invented test fixtures for وسط البلد and حيّ النخيل (tests only)
 tests/triage.test.js               Node test suite for T001–T014, linked to ACs and ADR guards
-tests/tests-001.md                 Human-readable test plan with AC links and results
+tests/tests-001.md                 Human-readable test plan with 
 ```
 
 ## Main logic
 
-- Phone verification (`requestOtp`, `verifyPhone`, ADR-002) generates a fresh 6-digit one-time code per request in local simulation with expiry and single-use check (no SMS server). New submissions and confirmations require verified state.
-- Area lookup (`findOpenByArea`, `confirmReport`, R3, ADR-003) returns open reports with before photos for the selected area. Confirming an existing case does not require or add a new photo.
-- Intake (`submitReport`, R1–R6) validates category, verified phone, area, score, and 1–5 images. JPEG, PNG, and WebP signatures are checked. R4 and R5 blocks add internal rule logs and return the exact Arabic notices from Spec 001.
-- Internal sorting (`computeSla`, R7) calculates internal alert and review windows (High 3h/4h, Medium 36h/72h, Low 5d/7d) to automatically rank and prioritize reports inside the system queue. These SLA windows operate strictly behind the scenes for triage ordering and are never displayed to citizens, city clerks, or field repair teams.
-- Citizen edit and withdrawal (`editReport`, `withdrawReport`, `approveDispatch`, R8) are allowed in `Suggested Triage` and locked after clerk dispatch approval.
-- Closure (`closeReport`, ADR-001) requires both an after photo and clerk approval before status can become `Closed`.
+- Phone verification (POST /api/otp/request, POST /api/otp/verify, ADR-002) generates a fresh 6-digit one-time code per request in local simulation with expiry and single-use check (no external SMS provider). New submissions and confirmations require verified state.
+- Area lookup (GET /api/reports?area=..., POST /api/reports/:id/confirm, R3, ADR-003) returns open reports with sequential IDs (CASE-001, CASE-002, ...) and before photos for the selected area. Confirming an existing case increments confirmations and boosts queue priority without requiring or adding a new photo.
+- Intake (POST /api/reports, R1–R6) validates verified phone, area, category, required R1 issue preset (issuePreset), optional free-text details (description), 1–5 Discomfort Score, and 1–5 valid images (JPEG, PNG, WebP, GIF signatures checked). Automatic classification blocks R4 (out-of-scope) and R5 (life-safety) requests, logs the rule ID internally, and returns the exact Arabic notices from Spec 001.
+  - Invalid or corrupt image definition (`R2`): a file with `0` bytes, a non-image MIME/type, mismatched or missing file signature (`JPEG`, `PNG`, `WebP`, `GIF`), or truncated/undecodable image data (such as text renamed to `.jpg`).
+- Internal sorting (computeSla, R7) calculates internal alert and review windows (High 3h/4h, Medium 36h/72h, Low 5d/7d) to automatically rank and prioritize reports inside the system queue. These SLA windows operate strictly behind the scenes for triage ordering and are never displayed to citizens, city clerks, or field repair teams.
+- Citizen edit and withdrawal (PATCH /api/reports/:id, DELETE /api/reports/:id, R8) are allowed while status is Suggested Triage (via the "بلاغاتي" modal) and locked once a city clerk approves dispatch.
+- Closure (POST /api/reports/:id/close, ADR-001) requires both an uploaded after photo and clerk approval before status can become Closed.
 
 ## Data and demo behavior
 
-Reports, confirmations, and blocked logs are stored in browser `localStorage`; reset restores the checked-in invented fixture. Demo images are generated illustrations or browser-local previews, not personal data. The app is a local prototype and does not send SMS or persist data to a server.
+Reports, confirmations, and blocked logs persist locally in server/data/db.json, and uploaded photos are stored in server/uploads/ (ADR-004). Both folders are git-ignored so real test inputs never enter version control.
+
+The live application starts with an empty database (0 pre-seeded reports) so the user can enter and test real flows cleanly; src/data/seed-reports.json is used only by automated tests (tests/triage.test.js).
+
+The system does not send real external SMS messages or connect to external cloud databases
 
 ## Commands
 

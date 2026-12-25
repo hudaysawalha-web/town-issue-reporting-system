@@ -10,6 +10,7 @@ export const MESSAGES = {
   missingPhoto: "يرجى إضافة صورة واحدة على الأقل قبل إرسال البلاغ.",
   tooManyPhotos: "الحد الأقصى المسموح به هو 5 صور.",
   invalidPhoto: "ملف الصورة غير صالح. يرجى رفع صورة صحيحة.",
+  invalidPhone: "يرجى إدخال رقم جوال صحيح يبدأ بـ 05 ويتكون من 10 أرقام.",
   missingPreset: "يرجى اختيار وصف المشكلة من القائمة قبل إرسال البلاغ.",
   outOfScope: "تم حظر الطلب : هذا الطلب خارج نطاق البلاغات الإلكترونية. يرجى مراجعة مكتب البلدية شخصياً.",
   lifeSafety: "تم حظر الطلب : خطر يهدد السلامة العامة. لا تنتظر في الدور — اتصل فوراً بخدمات الطوارئ (الشرطة، الإسعاف، الدفاع المدني).",
@@ -17,33 +18,95 @@ export const MESSAGES = {
   verified: "تم التحقق من رقم الهاتف بنجاح.",
 };
 
-const fileBytes = async (file) => {
-  const raw = file?.file ?? file;
-  if (raw?.bytes) return new Uint8Array(raw.bytes);
-  if (raw?.arrayBuffer) return new Uint8Array(await raw.arrayBuffer());
-  return new Uint8Array();
-};
+async function fileBytes(raw) {
+  if (raw?.bytes !== undefined && raw.bytes !== null) {
+    const value = raw.bytes;
+    const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : value instanceof ArrayBuffer ? new Uint8Array(value)
+        : Array.isArray(value) ? Uint8Array.from(value) : null;
+    if (bytes?.byteLength > 0) return bytes;
+  }
+  const failures = [];
+  const toBytes = (value) => {
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    throw new Error("read method returned an unsupported byte container");
+  };
+  if (typeof raw?.arrayBuffer === "function") {
+    try {
+      const bytes = toBytes(await raw.arrayBuffer());
+      if (bytes.byteLength > 0) return bytes;
+      failures.push("arrayBuffer returned 0 bytes");
+    } catch (error) { failures.push(`arrayBuffer: ${error.message}`); }
+  } else failures.push("arrayBuffer is not a function");
 
-export async function isValidImage(file) {
-  if (!file) return false;
-  const raw = file.file ?? file;
-  const bytes = await fileBytes(file);
-  const type = raw.type || file.type || "";
+  if (typeof FileReader === "function") {
+    try {
+      const bytes = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try { resolve(toBytes(reader.result)); } catch (error) { reject(error); }
+        };
+        reader.onerror = () => reject(reader.error ?? new Error("FileReader failed"));
+        reader.onabort = () => reject(new Error("FileReader was aborted"));
+        reader.readAsArrayBuffer(raw);
+      });
+      if (bytes.byteLength > 0) return bytes;
+      failures.push("FileReader returned 0 bytes");
+    } catch (error) { failures.push(`FileReader: ${error.message}`); }
+  } else failures.push("FileReader is unavailable");
+
+  if (typeof Response === "function") {
+    try {
+      const bytes = new Uint8Array(await new Response(raw).arrayBuffer());
+      if (bytes.byteLength > 0) return bytes;
+      failures.push("Response returned 0 bytes");
+    } catch (error) { failures.push(`Response: ${error.message}`); }
+  } else failures.push("Response is unavailable");
+  throw new Error(failures.join("; "));
+}
+
+function imageFormat(bytes) {
   const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   const png = bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value);
   const webp = bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
   const gif = bytes.length >= 10 && ["GIF87a", "GIF89a"].includes(String.fromCharCode(...bytes.slice(0, 6)));
-  const signatureMatches = (type === "image/jpeg" && jpeg) || (type === "image/png" && png) || (type === "image/webp" && webp) || (type === "image/gif" && gif) || ((!type || type === "application/octet-stream") && (jpeg || png || webp || gif));
-  if (!signatureMatches) return false;
-  if (typeof createImageBitmap === "function" && typeof Blob === "function" && raw instanceof Blob) {
+  if (jpeg) return { format: "JPEG", mime: "image/jpeg" };
+  if (png) return { format: "PNG", mime: "image/png" };
+  if (webp) return { format: "WebP", mime: "image/webp" };
+  if (gif) return { format: "GIF", mime: "image/gif" };
+  return null;
+}
+
+export async function validateImage(file) {
+  const details = { fileName: file?.name ?? "", mimeType: file?.type ?? "", size: Number(file?.size) || 0, first8Bytes: [], failedCheck: "file-present" };
+  if (!file) return { valid: false, reason: "No file was provided.", details };
+  const raw = file.file ?? file;
+  let bytes;
+  try {
+    bytes = await fileBytes(raw);
+  } catch (error) {
+    return { valid: false, reason: `Could not read uploaded bytes: ${error.message}`, details: { ...details, failedCheck: "read-bytes" } };
+  }
+  details.first8Bytes = Array.from(bytes.slice(0, 8));
+  if (bytes.byteLength === 0) return { valid: false, reason: "The uploaded file is empty.", details: { ...details, failedCheck: "non-empty" } };
+  const detected = imageFormat(bytes);
+  if (!detected) return { valid: false, reason: "No supported JPEG, PNG, WebP, or GIF signature found in uploaded bytes.", details: { ...details, failedCheck: "supported-image-signature" } };
+  if (typeof createImageBitmap === "function" && typeof Blob === "function") {
     try {
-      const bitmap = await createImageBitmap(raw);
+      // Decode the same bytes that FormData will upload; file.type can be empty or
+      // differ across browsers and operating systems, so it is not authoritative.
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: detected.mime }));
       bitmap.close();
-    } catch {
-      return false;
+    } catch (error) {
+      return { valid: false, reason: `Browser image decoder rejected ${detected.format}: ${error.message}`, details: { ...details, failedCheck: "browser-image-decode" } };
     }
   }
-  return true;
+  return { valid: true, format: detected.format, mime: detected.mime, details: { ...details, failedCheck: null } };
+}
+
+export async function isValidImage(file) {
+  return (await validateImage(file)).valid;
 }
 
 export function classifyRequest({ issuePreset = "", description = "" } = {}) {
@@ -56,8 +119,8 @@ export function classifyRequest({ issuePreset = "", description = "" } = {}) {
 }
 
 export function createSmsChallenge(phone, now = Date.now(), randomValue) {
-  const normalized = String(phone ?? "").replace(/\s/g, "");
-  if (!/^\+?[0-9]{7,15}$/.test(normalized)) return { ok: false, message: "يرجى إدخال رقم هاتف صحيح." };
+  const normalized = normalizePhone(phone);
+  if (!isValidPhone(normalized)) return { ok: false, message: MESSAGES.invalidPhone };
   let value = randomValue;
   if (!Number.isInteger(value)) {
     const random = new Uint32Array(1);
@@ -69,18 +132,28 @@ export function createSmsChallenge(phone, now = Date.now(), randomValue) {
 }
 
 export function consumeSmsChallenge(challenge, phone, code, now = Date.now()) {
-  if (!challenge || challenge.used || challenge.phone !== String(phone ?? "").replace(/\s/g, "") || now >= challenge.expiresAt || String(code) !== challenge.code) return { ok: false, challenge };
+  const normalized = normalizePhone(phone);
+  if (!isValidPhone(normalized)) return { ok: false, challenge, message: MESSAGES.invalidPhone };
+  if (!challenge || challenge.used || challenge.phone !== normalized || now >= challenge.expiresAt || String(code) !== challenge.code) return { ok: false, challenge };
   return { ok: true, challenge: { ...challenge, used: true } };
 }
 
+export function normalizePhone(phone) {
+  return String(phone ?? "").replace(/[\s-]/g, "");
+}
+
+export function isValidPhone(phone) {
+  return /^05\d{8}$/.test(normalizePhone(phone));
+}
+
 export function verifyPhone(phone, code, expectedCode = "246810") {
-  const normalized = String(phone ?? "").replace(/\s/g, "");
-  const validPhone = /^\+?[0-9]{7,15}$/.test(normalized);
-  return { verified: validPhone && String(code) === expectedCode, phone: normalized };
+  const normalized = normalizePhone(phone);
+  const validPhone = isValidPhone(normalized);
+  return { verified: validPhone && String(code) === expectedCode, phone: normalized, message: validPhone ? undefined : MESSAGES.invalidPhone };
 }
 
 export function computeSla(score, submittedAt = new Date()) {
-  if (!Number.isInteger(Number(score)) || Number(score) < 1 || Number(score) > 5) throw new Error("R7: Discomfort Score must be 1–5");
+  if (score === null || score === undefined || score === "" || !Number.isInteger(Number(score)) || Number(score) < 1 || Number(score) > 5) throw new Error("R7: Discomfort Score must be 1–5");
   const scoreNumber = Number(score);
   const window = scoreNumber >= 4 ? { alertHours: 3, reviewHours: 4 } : scoreNumber >= 2 ? { alertHours: 36, reviewHours: 72 } : { alertHours: 120, reviewHours: 168 };
   const start = new Date(submittedAt);
@@ -130,7 +203,7 @@ export async function submitReport(input, state, now = new Date()) {
   }
   if (!input.verified) return { ok: false, ruleId: "R2", message: "يرجى التحقق من رقم الهاتف أولاً." };
   if (!input.area) return { ok: false, ruleId: "R2", message: "يرجى اختيار المنطقة." };
-  if (!Number.isInteger(Number(input.score)) || Number(input.score) < 1 || Number(input.score) > 5) return { ok: false, ruleId: "R2", message: "يرجى اختيار درجة الانزعاج من 1 إلى 5." };
+  if (input.score === null || input.score === undefined || input.score === "" || !Number.isInteger(Number(input.score)) || Number(input.score) < 1 || Number(input.score) > 5) return { ok: false, ruleId: "R2", message: "يرجى اختيار درجة الانزعاج من 1 إلى 5." };
   if (!ISSUE_PRESETS[input.category]?.includes(input.issuePreset)) return { ok: false, ruleId: "R2", message: MESSAGES.missingPreset };
   const photos = input.photos ?? [];
   if (photos.length === 0) return { ok: false, ruleId: "R2", message: MESSAGES.missingPhoto };

@@ -1,21 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  ISSUE_PRESETS,
-  MESSAGES,
-  approveDispatch,
-  classifyRequest,
-  createBlockedLog,
-  confirmReport,
-  consumeSmsChallenge,
-  createSmsChallenge,
-  editReport,
-  findOpenByArea,
-  isValidImage,
-  rankSuggestedQueue,
-  submitReport,
-  withdrawReport,
-} from "./services/triage.js";
-import { loadState, resetState, saveState } from "./store/storage.js";
+import { ISSUE_PRESETS, MESSAGES, isValidPhone, normalizePhone, validateImage } from "./services/triage.js";
+import { approveReport, confirmReport, createReport, deleteReport, getReports, requestOtp, updateReport, verifyOtp } from "./services/api.js";
 
 const CATEGORY_LABELS = {
   Sanitation: "النظافة العامة",
@@ -32,7 +17,9 @@ const SCORE_LABELS = {
 const STEP_NUMBERS = { 1: "١", 2: "٢", 3: "٣" };
 
 function App() {
-  const [state, setState] = useState(loadState);
+  const [areaReports, setAreaReports] = useState([]);
+  const [citizenReports, setCitizenReports] = useState([]);
+  const [queue, setQueue] = useState([]);
   const [step, setStep] = useState(1);
   const [phone, setPhone] = useState("");
   const [smsCode, setSmsCode] = useState("");
@@ -43,25 +30,35 @@ function App() {
   const [category, setCategory] = useState("Sanitation");
   const [issuePreset, setIssuePreset] = useState("");
   const [description, setDescription] = useState("");
-  const [score, setScore] = useState("3");
+  const [score, setScore] = useState(null);
   const [photos, setPhotos] = useState([]);
   const [notice, setNotice] = useState("");
   const [noticeType, setNoticeType] = useState("info");
   const [myReportsOpen, setMyReportsOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState(null);
-  const [accountOpen, setAccountOpen] = useState(false);
 
-  useEffect(() => saveState(state), [state]);
+  useEffect(() => {
+    let mounted = true;
+    getReports({ queue: true }).then((result) => { if (mounted) setQueue(result); }).catch(() => { if (mounted) announce("تعذّر الاتصال بالخدمة المحلية.", "error"); });
+    return () => { mounted = false; };
+  }, []);
+  useEffect(() => {
+    let mounted = true;
+    if (step !== 2 || !verified || !area.trim()) {
+      setAreaReports([]);
+      return () => { mounted = false; };
+    }
+    getReports({ area: area.trim() }).then((result) => { if (mounted) setAreaReports(result); }).catch((error) => { if (mounted) announce(error.message, "error"); });
+    return () => { mounted = false; };
+  }, [area, step, verified]);
   useEffect(() => {
     if (!challenge || challenge.used) return undefined;
     const timer = window.setInterval(() => setSmsNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [challenge]);
 
-  const matching = useMemo(() => findOpenByArea(state.reports, area.trim()), [state.reports, area]);
-  const citizenReports = state.reports.filter((report) => report.phone_number === phone);
-  const queue = rankSuggestedQueue(state.reports).filter((report) => report.status === "Suggested Triage");
+  const matching = useMemo(() => areaReports, [areaReports]);
   const secondsLeft = challenge ? Math.max(0, Math.ceil((challenge.expiresAt - smsNow) / 1000)) : 0;
   const selectedCategoryPresets = ISSUE_PRESETS[category] ?? [];
 
@@ -70,57 +67,67 @@ function App() {
     setNoticeType(type);
   };
 
-  function requestCode(event) {
-    event.preventDefault();
-    const result = createSmsChallenge(phone);
-    setVerified(false);
-    setSmsCode("");
-    if (!result.ok) {
-      setChallenge(null);
-      announce(result.message, "error");
-      return;
-    }
-    setChallenge(result.challenge);
-    setSmsNow(Date.now());
-    announce("أُرسلت رسالة نصية تجريبية إلى الرقم المدخل.", "info");
+  async function refreshQueue() {
+    setQueue(await getReports({ queue: true }));
   }
 
-  function verifyCode(event) {
+  async function refreshCitizenReports() {
+    if (!verified || !phone) { setCitizenReports([]); return; }
+    setCitizenReports(await getReports({ phone }));
+  }
+
+  async function requestCode(event) {
     event.preventDefault();
-    const result = consumeSmsChallenge(challenge, phone, smsCode);
-    if (!result.ok) {
-      const expired = challenge && Date.now() >= challenge.expiresAt;
-      announce(expired ? "انتهت صلاحية الرمز. اطلب رمزاً جديداً." : "الرمز غير صحيح أو استُخدم من قبل.", "error");
-      if (expired) setChallenge(null);
-      return;
+    if (!isValidPhone(phone)) { announce(MESSAGES.invalidPhone, "error"); return; }
+    setVerified(false);
+    setSmsCode("");
+    setCitizenReports([]);
+    try {
+      const result = await requestOtp(phone);
+      const nextChallenge = { phone, code: result.code, expiresAt: result.expiresAt, used: false };
+      setChallenge(nextChallenge);
+      setSmsNow(Date.now());
+      announce("أُرسلت رسالة نصية تجريبية إلى الرقم المدخل.", "info");
+    } catch (error) {
+      setChallenge(null);
+      announce(error.message, "error");
     }
-    setChallenge(result.challenge);
-    setVerified(true);
-    setStep(2);
-    announce(MESSAGES.verified, "success");
+  }
+
+  async function verifyCode(event) {
+    event.preventDefault();
+    if (!isValidPhone(phone)) { announce(MESSAGES.invalidPhone, "error"); return; }
+    try {
+      const result = await verifyOtp(phone, smsCode);
+      setChallenge((current) => current ? { ...current, used: true } : current);
+      setVerified(true);
+      setStep(2);
+      announce(result.message || MESSAGES.verified, "success");
+      await Promise.all([getReports({ phone }).then(setCitizenReports), refreshQueue()]);
+    } catch (error) {
+      const expired = challenge && Date.now() >= challenge.expiresAt;
+      announce(expired ? "انتهت صلاحية الرمز. اطلب رمزاً جديداً." : error.message, "error");
+      if (expired) setChallenge(null);
+    }
   }
 
   async function addFiles(fileList, current, setCurrent) {
     const next = [...current];
     for (const file of fileList) {
       if (next.length >= 5) {
+        logPhotoValidationFailure("Upload blocked: a sixth photo was selected.");
         setCurrent(next);
         announce(MESSAGES.tooManyPhotos, "error");
         return;
       }
-      if (!(await isValidImage(file))) {
+      const validation = await validateImage(file);
+      if (!validation.valid) {
+        logPhotoValidationFailure(validation);
         setCurrent(next);
         announce(MESSAGES.invalidPhoto, "error");
         return;
       }
-      let preview;
-      try {
-        preview = await fileToDataUrl(file);
-      } catch {
-        setCurrent(next);
-        announce(MESSAGES.invalidPhoto, "error");
-        return;
-      }
+      const preview = URL.createObjectURL(file);
       next.push({ file, name: file.name, type: file.type, preview, existing: false });
     }
     setCurrent(next);
@@ -129,35 +136,31 @@ function App() {
 
   async function submit(event) {
     event.preventDefault();
-    const classification = classifyRequest({ issuePreset, description });
-    const next = structuredClone(state);
-    const result = await submitReport({
-      phone,
-      verified,
-      area: area.trim(),
-      category,
-      issuePreset,
-      description,
-      score,
-      photos,
-      outOfScope: classification === "outOfScope",
-      lifeSafety: classification === "lifeSafety",
-    }, next);
-    setState(next);
-    announce(result.message, result.ok ? "success" : "error");
-    if (result.ok) {
+    if (photos.length === 0) { logPhotoValidationFailure("Submission blocked: no photos selected."); announce(MESSAGES.missingPhoto, "error"); return; }
+    if (photos.length > 5) { logPhotoValidationFailure("Submission blocked: more than five photos selected."); announce(MESSAGES.tooManyPhotos, "error"); return; }
+    if (score === null) { announce("يرجى اختيار درجة الانزعاج من 1 إلى 5.", "error"); return; }
+    try {
+      const result = await createReport({ phone, area: area.trim(), category, issuePreset, description, score, photos });
+      announce(result.message, "success");
       setPhotos([]);
       setDescription("");
       setIssuePreset("");
+      await Promise.all([refreshCitizenReports(), refreshQueue()]);
       setStep(2);
+    } catch (error) {
+      announce(error.message, "error");
     }
   }
 
-  function confirm(caseId) {
-    const next = structuredClone(state);
-    const result = confirmReport(caseId, phone, verified, next);
-    setState(next);
-    announce(result.message, result.ok ? "success" : "error");
+  async function confirm(caseId) {
+    try {
+      const result = await confirmReport(caseId, phone);
+      announce(result.message, "success");
+      await Promise.all([refreshCitizenReports(), refreshQueue()]);
+      setAreaReports(await getReports({ area: area.trim() }));
+    } catch (error) {
+      announce(error.message, "error");
+    }
   }
 
   function openEdit(report) {
@@ -182,108 +185,56 @@ function App() {
 
   async function saveEdit(event) {
     event.preventDefault();
-    const current = state.reports.find((report) => report.case_id === editingId);
-    if (!current || !editForm) return;
-    const classification = classifyRequest(editForm);
-    if (classification !== "daily") {
-      const next = structuredClone(state);
-      const ruleId = classification === "lifeSafety" ? "R5" : "R4";
-      next.blockedLogs.push(createBlockedLog(ruleId, editForm.area));
-      setState(next);
-      announce(classification === "lifeSafety" ? MESSAGES.lifeSafety : MESSAGES.outOfScope, "error");
-      return;
-    }
-    if (!editForm.area.trim()) {
-      announce("يرجى اختيار المنطقة.", "error");
-      return;
-    }
-    if (!ISSUE_PRESETS[editForm.category]?.includes(editForm.issuePreset)) {
-      announce(MESSAGES.missingPreset, "error");
-      return;
-    }
-    if (editForm.photos.length === 0) {
-      announce(MESSAGES.missingPhoto, "error");
-      return;
-    }
-    if (editForm.photos.length > 5) {
-      announce(MESSAGES.tooManyPhotos, "error");
-      return;
-    }
+    if (!editForm) return;
+    if (!editForm.area.trim()) { announce("يرجى اختيار المنطقة.", "error"); return; }
+    if (!ISSUE_PRESETS[editForm.category]?.includes(editForm.issuePreset)) { announce(MESSAGES.missingPreset, "error"); return; }
+    if (editForm.photos.length === 0) { announce(MESSAGES.missingPhoto, "error"); return; }
+    if (editForm.photos.length > 5) { logPhotoValidationFailure("Upload blocked: more than five photos were selected."); announce(MESSAGES.tooManyPhotos, "error"); return; }
     for (const photo of editForm.photos) {
-      if (!photo.existing && !(await isValidImage(photo))) {
-        announce(MESSAGES.invalidPhoto, "error");
-        return;
+      if (!photo.existing) {
+        const validation = await validateImage(photo);
+        if (!validation.valid) { logPhotoValidationFailure(validation.reason); announce(MESSAGES.invalidPhoto, "error"); return; }
       }
     }
-    const next = structuredClone(state);
-    const photoData = editForm.photos.map((photo, index) => ({
-      photo_id: photo.photo_id ?? `${editingId}-EDIT-P${index + 1}`,
-      case_id: editingId,
-      stage: photo.stage ?? "before",
-      file_url: photo.preview,
-    }));
-    const result = editReport(editingId, {
-      area: editForm.area.trim(),
-      category: editForm.category,
-      issue_preset: editForm.issuePreset,
-      description: editForm.description,
-      discomfort_score: Number(editForm.score),
-      photos: photoData,
-    }, next);
-    if (!result.ok) {
-      announce(result.message, "error");
-      return;
+    try {
+      await updateReport(editingId, phone, {
+        area: editForm.area.trim(),
+        category: editForm.category,
+        issue_preset: editForm.issuePreset,
+        description: editForm.description,
+        discomfort_score: Number(editForm.score),
+        photos: editForm.photos,
+      });
+      setEditingId(null);
+      setEditForm(null);
+      announce("تم حفظ التعديل.", "success");
+      await Promise.all([refreshCitizenReports(), refreshQueue(), area ? getReports({ area: area.trim() }).then(setAreaReports) : Promise.resolve()]);
+    } catch (error) {
+      announce(error.message, "error");
     }
-    setState(next);
-    setEditingId(null);
-    setEditForm(null);
-    announce("تم حفظ التعديل.", "success");
   }
 
-  function withdraw(caseId) {
-    const next = structuredClone(state);
-    const result = withdrawReport(caseId, next);
-    if (!result.ok) {
-      announce(result.message, "error");
-      return;
+  async function withdraw(caseId) {
+    try {
+      await deleteReport(caseId, phone);
+      setEditingId(null);
+      setEditForm(null);
+      announce("تم سحب البلاغ.", "success");
+      await Promise.all([refreshCitizenReports(), refreshQueue(), area ? getReports({ area: area.trim() }).then(setAreaReports) : Promise.resolve()]);
+    } catch (error) {
+      announce(error.message, "error");
     }
-    setState(next);
-    setEditingId(null);
-    setEditForm(null);
-    announce("تم سحب البلاغ.", "success");
   }
 
-  function approve(caseId) {
-    const next = structuredClone(state);
-    const result = approveDispatch(caseId, next);
-    setState(next);
-    announce(result.ok ? "اعتمد موظف البلدية إرسال المهمة. أصبح التعديل والسحب مقفلين." : result.message, result.ok ? "success" : "error");
-  }
-
-  function createAccount(event) {
-    event.preventDefault();
-    if (!verified) {
-      announce("تحقق من رقم الهاتف أولاً لإنشاء حساب اختياري.", "error");
-      setAccountOpen(false);
-      return;
+  async function approve(caseId) {
+    try {
+      await approveReport(caseId);
+      announce("اعتمد موظف البلدية إرسال المهمة. أصبح التعديل والسحب مقفلين.", "success");
+      await Promise.all([refreshCitizenReports(), refreshQueue()]);
+      if (area.trim()) setAreaReports(await getReports({ area: area.trim() }));
+    } catch (error) {
+      announce(error.message, "error");
     }
-    const next = structuredClone(state);
-    next.accountPhones = [...new Set([...(next.accountPhones ?? []), phone])];
-    setState(next);
-    setAccountOpen(false);
-    announce("تم إنشاء الحساب التجريبي لهذا الرقم الموثق.", "success");
-  }
-
-  function resetDemoState() {
-    setState(resetState());
-    setStep(1);
-    setPhone("");
-    setSmsCode("");
-    setChallenge(null);
-    setVerified(false);
-    setArea("");
-    setPhotos([]);
-    setNotice("");
   }
 
   return <div className="page-shell min-h-screen" dir="rtl">
@@ -306,7 +257,7 @@ function App() {
         {step === 1 && <section className="wizard-step">
           <p className="step-copy">استخدم رقم هاتف للتحقق ومتابعة بلاغاتك.</p>
           <form className="verify-row" onSubmit={requestCode}>
-            <label className="field"><span>رقم الهاتف</span><input dir="ltr" inputMode="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value.replace(/\s/g, "")); setVerified(false); setChallenge(null); }} placeholder="0000000000"/></label>
+            <label className="field"><span>رقم الهاتف</span><input dir="ltr" inputMode="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(normalizePhone(event.target.value)); setVerified(false); setChallenge(null); }} placeholder="05XXXXXXXX" pattern="05[0-9]{8}" title={MESSAGES.invalidPhone}/></label>
             <button className="button button-primary"><Icon name="send"/>التحقق من الرقم</button>
           </form>
           {challenge && !verified && <div className="sms-banner" role="status"><span className="sms-icon"><Icon name="message"/></span><div><b>رسالة نصية تجريبية</b><small>أدخل الرمز التالي للتحقق من الرقم. تنتهي صلاحيته خلال {secondsLeft} ثانية.</small></div><strong dir="ltr">{challenge.code}</strong></div>}
@@ -317,20 +268,20 @@ function App() {
           <p className="step-copy">اختر منطقتك لعرض البلاغات المفتوحة التي يمكن تأكيدها.</p>
           <div className="area-row"><label className="field"><span>المنطقة</span><input list="areas" value={area} onChange={(event) => setArea(event.target.value)} placeholder="اكتب اسم المنطقة"/><datalist id="areas"><option value="وسط البلد"/><option value="حيّ النخيل"/><option value="حيّ الزيتون"/></datalist></label><span className="area-count"><Icon name="pin"/>{matching.length} بلاغ مفتوح</span></div>
           {matching.length > 0 ? <div className="open-reports"><div className="section-line"><h3>بلاغات مفتوحة في {area}</h3><span>يمكنك التأكيد من دون صورة جديدة</span></div>{matching.map((report) => <article className="open-report" key={report.case_id}><img src={report.photos[0]?.file_url} alt="صورة البلاغ"/><div className="open-report-info"><div className="report-topline"><b>{report.case_id}</b><Status status={report.status}/></div><strong>{CATEGORY_LABELS[report.category]} · {report.issue_preset}</strong>{report.description && <p>{report.description}</p>}<small>{report.confirmation_count ?? 0} تأكيدات</small></div><button className="button button-outline" onClick={() => confirm(report.case_id)}><Icon name="confirm"/>أكّد البلاغ</button></article>)}</div> : <div className="empty-area"><span><Icon name="search"/></span><b>لا توجد بلاغات مفتوحة في هذه المنطقة</b><small>يمكنك المتابعة لإرسال بلاغ جديد.</small></div>}
-          <div className="wizard-actions"><button className="button button-quiet" onClick={() => setStep(1)}><Icon name="next"/>الخطوة السابقة</button><button className="button button-primary" onClick={() => { if (!area.trim()) announce("يرجى اختيار المنطقة.", "error"); else { announce(""); setStep(3); } }}>متابعة إلى تفاصيل البلاغ<Icon name="back"/></button></div>
+          <div className="wizard-actions"><button className="button button-quiet" onClick={() => setStep(1)}><Icon name="back"/>الخطوة السابقة</button><button className="button button-primary" onClick={() => { if (!area.trim()) announce("يرجى اختيار المنطقة.", "error"); else { announce(""); setStep(3); } }}>متابعة إلى تفاصيل البلاغ<Icon name="next"/></button></div>
         </section>}
 
         {step === 3 && <section className="wizard-step">
           <form className="report-form" onSubmit={submit}>
             <div className="section-line"><h3>ما المشكلة؟</h3><span>اختر نوعاً ووصفاً من القائمة</span></div>
             <div className="category-grid">{Object.entries(CATEGORY_LABELS).map(([value, label]) => <button type="button" key={value} onClick={() => { setCategory(value); setIssuePreset(""); }} className={category === value ? "category-card chosen" : "category-card"}><span className="category-icon"><Icon name={value === "Sanitation" ? "sanitation" : value === "Electricity" ? "electricity" : "maintenance"}/></span><span>{label}</span>{category === value && <i><Icon name="check"/></i>}</button>)}</div>
-          <div className="field-row"><label className="field"><span>وصف المشكلة من القائمة</span><select value={issuePreset} onChange={(event) => setIssuePreset(event.target.value)}><option value="">اختر وصف المشكلة</option>{selectedCategoryPresets.map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="اكتب تفاصيل إضافية إن وجدت"/></label></div>
+            <div className="field-row"><label className="field"><span>وصف المشكلة من القائمة</span><select value={issuePreset} onChange={(event) => setIssuePreset(event.target.value)}><option value="">اختر وصف المشكلة</option>{selectedCategoryPresets.map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="اكتب تفاصيل إضافية إن وجدت"/></label></div>
             <div className="section-line section-next"><h3>درجة الانزعاج</h3><span>اختر المستوى الأقرب للحالة</span></div>
             <div className="score-grid">{Object.entries(SCORE_LABELS).map(([value, label]) => <label className={score === value ? "score-option selected" : "score-option"} key={value}><input type="radio" name="discomfort" value={value} checked={score === value} onChange={(event) => setScore(event.target.value)}/><span className="score-number">{Number(value).toLocaleString("ar")}</span><span className="score-description">{label}</span></label>)}</div>
-            <div className="section-line section-next"><h3>صور المشكلة</h3><span>من صورة إلى ٥ صور</span></div>
+            <div className="section-line section-next"><h3>صور المشكلة</h3><span aria-live="polite">{photos.length} / 5 · من صورة إلى ٥ صور</span></div>
             <label className="upload-zone"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], photos, setPhotos); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>اختر صوراً واضحة للمشكلة</b><small>JPG أو PNG أو WEBP أو GIF · الحد الأقصى ٥ صور</small></label>
-            {photos.length > 0 && <div className="photo-list">{photos.map((photo, index) => <div key={`${photo.name}-${index}`}><img src={photo.preview} alt={`صورة البلاغ ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setPhotos(photos.filter((_, current) => current !== index))} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div>}
-            <div className="wizard-actions"><button type="button" className="button button-quiet" onClick={() => setStep(2)}><Icon name="next"/>الخطوة السابقة</button><button className="button button-primary"><Icon name="send"/>إرسال البلاغ</button></div>
+            {photos.length > 0 && <div className="photo-list" aria-live="polite">{photos.map((photo, index) => <div key={`${photo.name}-${index}`}><img src={photo.preview} alt={`صورة البلاغ ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setPhotos(photos.filter((_, current) => current !== index))} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div>}
+            <div className="wizard-actions"><button type="button" className="button button-quiet" onClick={() => setStep(2)}><Icon name="back"/>الخطوة السابقة</button><button className="button button-primary"><Icon name="send"/>إرسال البلاغ</button></div>
           </form>
         </section>}
         {notice && <div className={`notice ${noticeType}`} role="status">{notice}</div>}
@@ -345,18 +296,19 @@ function App() {
 
     {myReportsOpen && <Modal title="بلاغاتي" onClose={() => setMyReportsOpen(false)}><div className="modal-intro">البلاغات المرتبطة برقم الهاتف الموثق.</div>{citizenReports.length === 0 ? <div className="modal-empty"><Icon name="case"/><b>ما أرسلت أي بلاغ بعد</b><small>ابدأ بإنشاء بلاغ جديد وسيظهر هنا.</small></div> : <div className="my-report-list">{citizenReports.map((report) => <article className="my-report-row" key={report.case_id}><div className="my-report-summary"><div className="report-topline"><b>{report.case_id}</b><Status status={report.status}/></div><strong>{report.issue_preset}</strong><small>{report.area} · {CATEGORY_LABELS[report.category]}</small></div>{report.status === "Suggested Triage" && <button className="icon-button edit-button" onClick={() => openEdit(report)} aria-label={`تعديل البلاغ ${report.case_id}`} title="تعديل البلاغ"><Icon name="edit"/></button>}</article>)}</div>}</Modal>}
 
-    {editingId && editForm && <Modal title={`تعديل البلاغ ${editingId}`} onClose={() => { setEditingId(null); setEditForm(null); }}><form className="edit-form" onSubmit={saveEdit}><label className="field"><span>المنطقة</span><input value={editForm.area} onChange={(event) => setEditForm({ ...editForm, area: event.target.value })}/></label><label className="field"><span>تصنيف المشكلة</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value, issuePreset: "" })}>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label className="field"><span>وصف المشكلة من القائمة</span><select value={editForm.issuePreset} onChange={(event) => setEditForm({ ...editForm, issuePreset: event.target.value })}><option value="">اختر وصف المشكلة</option>{(ISSUE_PRESETS[editForm.category] ?? []).map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><textarea rows="3" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}/></label><label className="field"><span>درجة الانزعاج</span><select value={editForm.score} onChange={(event) => setEditForm({ ...editForm, score: event.target.value })}>{Object.entries(SCORE_LABELS).map(([value, label]) => <option value={value} key={value}>{value} — {label}</option>)}</select></label><div className="section-line"><h3>الصور</h3><span>من صورة إلى ٥ صور</span></div><label className="upload-zone compact-upload"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], editForm.photos, (value) => setEditForm({ ...editForm, photos: value })); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>إضافة صور</b></label><div className="photo-list">{editForm.photos.map((photo, index) => <div key={`${photo.photo_id ?? photo.name}-${index}`}><img src={photo.preview} alt={`صورة ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setEditForm({ ...editForm, photos: editForm.photos.filter((_, current) => current !== index) })} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div><div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => withdraw(editingId)}><Icon name="withdraw"/>سحب البلاغ</button><button className="button button-primary"><Icon name="save"/>حفظ التعديل</button></div></form></Modal>}
+    {editingId && editForm && <Modal title={`تعديل البلاغ ${editingId}`} onClose={() => { setEditingId(null); setEditForm(null); }}><form className="edit-form" onSubmit={saveEdit}><label className="field"><span>المنطقة</span><input value={editForm.area} onChange={(event) => setEditForm({ ...editForm, area: event.target.value })}/></label><label className="field"><span>تصنيف المشكلة</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value, issuePreset: "" })}>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label className="field"><span>وصف المشكلة من القائمة</span><select value={editForm.issuePreset} onChange={(event) => setEditForm({ ...editForm, issuePreset: event.target.value })}><option value="">اختر وصف المشكلة</option>{(ISSUE_PRESETS[editForm.category] ?? []).map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><textarea rows="3" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}/></label><label className="field"><span>درجة الانزعاج</span><select value={editForm.score} onChange={(event) => setEditForm({ ...editForm, score: event.target.value })}>{Object.entries(SCORE_LABELS).map(([value, label]) => <option value={value} key={value}>{value} — {label}</option>)}</select></label><div className="section-line"><h3>الصور</h3><span aria-live="polite">{editForm.photos.length} / 5</span></div><label className="upload-zone compact-upload"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], editForm.photos, (value) => setEditForm({ ...editForm, photos: value })); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>إضافة صور</b></label><div className="photo-list">{editForm.photos.map((photo, index) => <div key={`${photo.photo_id ?? photo.name}-${index}`}><img src={photo.preview} alt={`صورة ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setEditForm({ ...editForm, photos: editForm.photos.filter((_, current) => current !== index) })} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div><div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => withdraw(editingId)}><Icon name="withdraw"/>سحب البلاغ</button><button className="button button-primary"><Icon name="save"/>حفظ التعديل</button></div></form></Modal>}
 
-    {accountOpen && <Modal title="إنشاء حساب" onClose={() => setAccountOpen(false)}><div className="account-content"><span className="account-large-icon"><Icon name="person"/></span><p>الحساب الكامل اختياري. تحقّق من رقم الهاتف أولاً، ثم أنشئ حساباً تجريبياً لتمييز بلاغاتك.</p>{state.accountPhones?.includes(phone) && verified ? <div className="verified-state"><Icon name="check"/>هذا الرقم مرتبط بحساب تجريبي.</div> : <button className="button button-primary full" disabled={!verified} onClick={createAccount}><Icon name="person"/>إنشاء حساب بهذا الرقم الموثق</button>}{!verified && <small>أكمل التحقق من رقم الهاتف في الخطوة الأولى.</small>}</div></Modal>}
   </div>;
 }
-
-async function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("file read failed"));
-    reader.readAsDataURL(file);
+function logPhotoValidationFailure(validation) {
+  const details = validation?.details ?? {};
+  console.debug("[photo-validation]", {
+    fileName: details.fileName ?? "",
+    mimeType: details.mimeType ?? "",
+    size: details.size ?? 0,
+    first8Bytes: details.first8Bytes ?? [],
+    failedCheck: details.failedCheck ?? "unknown",
+    reason: validation?.reason ?? validation,
   });
 }
 
