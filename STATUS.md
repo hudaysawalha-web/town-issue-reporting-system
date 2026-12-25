@@ -14,8 +14,7 @@ Today's date: 2026-12-25
 
 ## Next (max 3)
 1. Implement four-part name, self-confirmation block, citizen-only status view, and mobile responsive styling in code and tests.
-2. Complete `EVIDENCE.md` with Stranger Test AFTER results.
-3. Draft `specs/002-clerk-triage.md` for clerk dispatch and closure review.
+2. Draft `specs/002-clerk-triage.md` for clerk dispatch and closure review.
 
 ## Blocked / waiting
 - None (local API and simulated SMS OTP run offline).
