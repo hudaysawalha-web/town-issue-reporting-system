@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const emptyState = () => ({ counter: 0, reports: [], confirmations: [], blockedLogs: [], accountPhones: [] });
+const emptyState = () => ({ counter: 0, reports: [], confirmations: [], blockedLogs: [], accountPhones: [], verifiedPhones: [] });
 
 export function createStorage({ dataDir = path.join(import.meta.dirname, "data"), uploadDir = path.join(import.meta.dirname, "uploads") } = {}) {
   const dbPath = path.join(dataDir, "db.json");

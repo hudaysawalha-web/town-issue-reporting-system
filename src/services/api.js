@@ -27,9 +27,12 @@ export function getReports({ area, phone, queue = false } = {}) {
   return request(`/api/reports${suffix}`);
 }
 
-export function createReport({ phone, area, category, issuePreset, description, score, photos }) {
+export const getOpenReports = (area, phone) => getReports({ area, phone });
+
+export function createReport({ phone, fullName, area, category, issuePreset, description, score, photos }) {
   const form = new FormData();
   form.set("phone", phone);
+  form.set("fullName", fullName);
   form.set("area", area);
   form.set("category", category);
   form.set("issuePreset", issuePreset);
@@ -39,7 +42,7 @@ export function createReport({ phone, area, category, issuePreset, description, 
   return request("/api/reports", { method: "POST", body: form });
 }
 
-export const confirmReport = (caseId, phone) => request(`/api/reports/${encodeURIComponent(caseId)}/confirm`, jsonOptions("POST", { phone }));
+export const confirmReport = (caseId, phone, area) => request(`/api/reports/${encodeURIComponent(caseId)}/confirm`, jsonOptions("POST", { phone, area }));
 
 export function updateReport(caseId, phone, patch) {
   const form = new FormData();

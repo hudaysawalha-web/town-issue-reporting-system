@@ -11,11 +11,14 @@ export const MESSAGES = {
   tooManyPhotos: "الحد الأقصى المسموح به هو 5 صور.",
   invalidPhoto: "ملف الصورة غير صالح. يرجى رفع صورة صحيحة.",
   invalidPhone: "يرجى إدخال رقم جوال صحيح يبدأ بـ 05 ويتكون من 10 أرقام.",
+  invalidFullName: "يرجى إدخال الاسم الرباعي كاملاً.",
   missingPreset: "يرجى اختيار وصف المشكلة من القائمة قبل إرسال البلاغ.",
   outOfScope: "تم حظر الطلب : هذا الطلب خارج نطاق البلاغات الإلكترونية. يرجى مراجعة مكتب البلدية شخصياً.",
   lifeSafety: "تم حظر الطلب : خطر يهدد السلامة العامة. لا تنتظر في الدور — اتصل فوراً بخدمات الطوارئ (الشرطة، الإسعاف، الدفاع المدني).",
-  success: (caseId, estimate) => `تم الحفظ في الفرز المقترح. رقم البلاغ: ${caseId}. الوقت التقديري للدور: ${estimate}.`,
+  success: (caseId) => `تم الحفظ. رقم البلاغ: ${caseId}. الحالة: قيد المراجعة.`,
   verified: "تم التحقق من رقم الهاتف بنجاح.",
+  confirmOutsideArea: "البلاغ ليس ضمن المنطقة المختارة.",
+  alreadyConfirmed: "سبق أن أكدت هذا البلاغ.",
 };
 
 async function fileBytes(raw) {
@@ -146,6 +149,24 @@ export function isValidPhone(phone) {
   return /^05\d{8}$/.test(normalizePhone(phone));
 }
 
+export function isValidFullName(fullName) {
+  return String(fullName ?? "").trim().split(/\s+/).filter(Boolean).length === 4;
+}
+
+export function citizenStatusLabel(status) {
+  return ({
+    "Suggested Triage": "قيد المراجعة",
+    "Clerk Approved": "معتمد",
+    Closed: "مغلق",
+    Withdrawn: "مسحوب",
+    Dispatched: "قيد التنفيذ",
+  })[status] ?? "قيد المتابعة";
+}
+
+export function canEditCitizenReport(report) {
+  return report?.status === "Suggested Triage";
+}
+
 export function verifyPhone(phone, code, expectedCode = "246810") {
   const normalized = normalizePhone(phone);
   const validPhone = isValidPhone(normalized);
@@ -194,14 +215,16 @@ export function createBlockedLog(ruleId, area, now = new Date()) {
 export async function submitReport(input, state, now = new Date()) {
   const classification = classifyRequest(input);
   if (input.lifeSafety || classification === "lifeSafety") {
-    state.blockedLogs.push(createBlockedLog("R5", input.area, now));
-    return { ok: false, ruleId: "R5", message: MESSAGES.lifeSafety };
+    state.blockedLogs.push(createBlockedLog("R4", input.area, now));
+    return { ok: false, ruleId: "R4", message: MESSAGES.lifeSafety };
   }
   if (input.outOfScope || classification === "outOfScope" || !CATEGORIES.includes(input.category)) {
     state.blockedLogs.push(createBlockedLog("R4", input.area, now));
     return { ok: false, ruleId: "R4", message: MESSAGES.outOfScope };
   }
   if (!input.verified) return { ok: false, ruleId: "R2", message: "يرجى التحقق من رقم الهاتف أولاً." };
+  if (!isValidPhone(input.phone)) return { ok: false, ruleId: "R2", message: MESSAGES.invalidPhone };
+  if (!isValidFullName(input.fullName)) return { ok: false, ruleId: "R2", message: MESSAGES.invalidFullName };
   if (!input.area) return { ok: false, ruleId: "R2", message: "يرجى اختيار المنطقة." };
   if (input.score === null || input.score === undefined || input.score === "" || !Number.isInteger(Number(input.score)) || Number(input.score) < 1 || Number(input.score) > 5) return { ok: false, ruleId: "R2", message: "يرجى اختيار درجة الانزعاج من 1 إلى 5." };
   if (!ISSUE_PRESETS[input.category]?.includes(input.issuePreset)) return { ok: false, ruleId: "R2", message: MESSAGES.missingPreset };
@@ -211,7 +234,7 @@ export async function submitReport(input, state, now = new Date()) {
   for (const photo of photos) if (!(await isValidImage(photo))) return { ok: false, ruleId: "R2", message: MESSAGES.invalidPhoto };
 
   state.counter = Number(state.counter || 0) + 1;
-  const caseId = `CASE-${String(state.counter).padStart(3, "0")}`;
+  const caseId = `REP-${String(state.counter).padStart(3, "0")}`;
   const sla = computeSla(input.score, now);
   const report = {
     case_id: caseId,
@@ -230,17 +253,23 @@ export async function submitReport(input, state, now = new Date()) {
   };
   state.reports.push(report);
   state.reports = rankSuggestedQueue(state.reports);
-  return { ok: true, report: state.reports.find((item) => item.case_id === caseId), message: MESSAGES.success(caseId, "يُحدَّد بعد الفرز") };
+  return { ok: true, report: state.reports.find((item) => item.case_id === caseId), message: MESSAGES.success(caseId) };
 }
 
-export function confirmReport(caseId, phone, verified, state, now = new Date()) {
+export function confirmReport(caseId, phone, verified, state, area, now = new Date()) {
   if (!verified) return { ok: false, message: "يرجى التحقق من رقم الهاتف أولاً." };
-  const report = state.reports.find((item) => item.case_id === caseId && item.status !== "Closed" && item.status !== "Withdrawn");
-  if (!report) return { ok: false, message: "لم يتم العثور على بلاغ مفتوح بهذا الرقم." };
-  state.confirmations.push({ confirmation_id: `CONF-${now.getTime()}`, case_id: caseId, phone_number: phone, created_at: now.toISOString() });
+  const verifiedPhone = normalizePhone(phone);
+  if (!isValidPhone(verifiedPhone)) return { ok: false, ruleId: "R3", message: MESSAGES.invalidPhone };
+  const selectedArea = String(area ?? "").trim();
+  const report = state.reports.find((item) => item.case_id === caseId && item.area === selectedArea && item.status !== "Closed" && item.status !== "Withdrawn" && item.photos?.some((photo) => photo.stage === "before"));
+  if (!report) return { ok: false, ruleId: "R3", message: selectedArea ? "لم يتم العثور على بلاغ مفتوح بهذا الرقم في المنطقة المختارة." : MESSAGES.confirmOutsideArea };
+  if (normalizePhone(report.phone_number) === verifiedPhone) return { ok: false, ruleId: "R3", message: "هذا بلاغك، لا يمكنك تأكيده." };
+  if ((state.confirmations ?? []).some((item) => item.case_id === caseId && normalizePhone(item.phone_number) === verifiedPhone)) return { ok: false, ruleId: "R3", message: MESSAGES.alreadyConfirmed };
+  state.confirmations ??= [];
+  state.confirmations.push({ confirmation_id: `CONF-${now.getTime()}`, case_id: caseId, phone_number: verifiedPhone, created_at: now.toISOString() });
   report.confirmation_count = (report.confirmation_count ?? 0) + 1;
   state.reports = rankSuggestedQueue(state.reports);
-  return { ok: true, report: state.reports.find((item) => item.case_id === caseId), message: MESSAGES.success(caseId, "يُحدَّد بعد الفرز") };
+  return { ok: true, report: state.reports.find((item) => item.case_id === caseId), message: MESSAGES.success(caseId) };
 }
 
 export function editReport(caseId, patch, state) {
@@ -251,7 +280,7 @@ export function editReport(caseId, patch, state) {
     description: patch.description ?? report.description,
   });
   if (classification !== "daily") {
-    const ruleId = classification === "lifeSafety" ? "R5" : "R4";
+    const ruleId = "R4";
     state.blockedLogs.push(createBlockedLog(ruleId, patch.area ?? report.area));
     return { ok: false, ruleId, message: classification === "lifeSafety" ? MESSAGES.lifeSafety : MESSAGES.outOfScope };
   }

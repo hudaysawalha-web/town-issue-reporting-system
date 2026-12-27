@@ -15,5 +15,11 @@ When a citizen selects an area, show open reports with photos in that area befor
 - Surfaces community urgency through confirmation counts while keeping one single case ID per issue.
 
 ## Options we rejected
-- **Silent auto-merging after submission:** Hides active cases from citizens during reporting and creates confusion when a newly submitted ticket disappears or merges without consent.
-- **Blocking all new reports in an area with an open ticket:** Unsafe because two separate, valid issues (such as a streetlight outage and a blocked storm drain) can occur in the same area at the same time.
+- Silent auto-merging after submission: Hides active cases from citizens during reporting and creates confusion when a newly submitted ticket disappears or merges without consent.
+- Blocking all new reports in an area with an open ticket: Unsafe because two separate, valid issues (such as a streetlight outage and a blocked storm drain) can occur in the same area at the same time.
+
+## Consequences
+- The reporting form must fetch and display open reports with photos as soon as a citizen picks an area, adding an extra step before final submission.
+- Each report needs a confirmation counter and a guard to block citizens from confirming their own reports.
+- Some duplicate reports will still slip through if citizens skip the list or look at a different area, so clerks may occasionally see repeats.
+- Revisit after the first 30 days of use if citizens still submit duplicates because too many open reports appear in one area.

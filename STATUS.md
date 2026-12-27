@@ -1,23 +1,22 @@
 # Project Status — Town Issue Reporting System
 
-Today's date: 2026-12-25
+Today's date: 2026-12-27
 
 ## Done
-- Core docs & decisions: `AGENTS.md`, `docs/PRODUCT.md`, `docs/ARCHITECTURE.md`, and `ADR-001`–`ADR-004` (accepted).
-- `specs/001-submit-or-confirm-neighborhood-issue.md` updated with four-part name, self-confirmation guard, status tracking, and responsive RTL (`R1`–`R8`, `AC1`–`AC10`).
-- Local Express API + JSON/file persistence (`server/`) and Arabic RTL React/Vite prototype (`src/`).
-- Automated checks `T001`–`T019` and production build passing for baseline flow.
+- Approved Spec 001 (`R1`–`R8`, `AC1`–`AC10`) aligned with the implemented Arabic messages, report IDs, area confirmation guards, citizen status view, internal SLA, and closure requirements.
+- Accepted ADR-001 through ADR-004 remain unchanged. ADR-005 remains proposed and is not active; Spec 001 and implementation do not apply 30-day verification caching.
+- Local Express API and Arabic RTL React/Vite prototype aligned with Spec 001. Confirmation enforces selected area, open status with a before photo, self-confirmation blocking, and one normalized verified phone per report using persisted confirmations in `server/storage.js`. Area lookup is independent of stale phone verification; verified phone state is restored from `server/storage.js` after restart, and area results still mark reports this phone already confirmed.
+- Test plan and suite cover `T001`–`T026`, with each test linked to one or more valid ACs.
+- Verification on 2026-12-27: `npm test` passed 26/26; `npm run build` passed.
 
 ## In progress
-- Aligning UI, backend validation, and tests (`tests/tests-001.md`, `tests/triage.test.js`) with updated `Spec 001` rules (`R2`–`R8`).
-- Final Stranger Test AFTER in `EVIDENCE.md`.
+- None.
 
 ## Next (max 3)
-1. Implement four-part name, self-confirmation block, citizen-only status view, and mobile responsive styling in code and tests.
-2. Draft `specs/002-clerk-triage.md` for clerk dispatch and closure review.
+1. Draft `specs/002-clerk-triage.md` for clerk dispatch and closure review.
 
 ## Blocked / waiting
-- None (local API and simulated SMS OTP run offline).
+- None. OTP remains local simulation; ADR-005 caching is proposed, not active.
 
 ## Open questions
 - None currently.

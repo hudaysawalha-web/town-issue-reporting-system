@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ISSUE_PRESETS, MESSAGES, isValidPhone, normalizePhone, validateImage } from "./services/triage.js";
-import { approveReport, confirmReport, createReport, deleteReport, getReports, requestOtp, updateReport, verifyOtp } from "./services/api.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ISSUE_PRESETS, MESSAGES, canEditCitizenReport, citizenStatusLabel, isValidFullName, isValidPhone, normalizePhone, validateImage } from "./services/triage.js";
+import { confirmReport, createReport, deleteReport, getOpenReports, getReports, requestOtp, updateReport, verifyOtp } from "./services/api.js";
 
 const CATEGORY_LABELS = {
   Sanitation: "النظافة العامة",
@@ -19,9 +19,9 @@ const STEP_NUMBERS = { 1: "١", 2: "٢", 3: "٣" };
 function App() {
   const [areaReports, setAreaReports] = useState([]);
   const [citizenReports, setCitizenReports] = useState([]);
-  const [queue, setQueue] = useState([]);
   const [step, setStep] = useState(1);
   const [phone, setPhone] = useState("");
+  const [fullName, setFullName] = useState("");
   const [smsCode, setSmsCode] = useState("");
   const [challenge, setChallenge] = useState(null);
   const [verified, setVerified] = useState(false);
@@ -37,11 +37,13 @@ function App() {
   const [myReportsOpen, setMyReportsOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState(null);
+  const previewUrls = useRef(new Set());
 
   useEffect(() => {
-    let mounted = true;
-    getReports({ queue: true }).then((result) => { if (mounted) setQueue(result); }).catch(() => { if (mounted) announce("تعذّر الاتصال بالخدمة المحلية.", "error"); });
-    return () => { mounted = false; };
+    return () => {
+      previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrls.current.clear();
+    };
   }, []);
   useEffect(() => {
     let mounted = true;
@@ -49,7 +51,7 @@ function App() {
       setAreaReports([]);
       return () => { mounted = false; };
     }
-    getReports({ area: area.trim() }).then((result) => { if (mounted) setAreaReports(result); }).catch((error) => { if (mounted) announce(error.message, "error"); });
+    getOpenReports(area.trim(), phone).then((result) => { if (mounted) setAreaReports(result); }).catch((error) => { if (mounted) announce(error.message, "error"); });
     return () => { mounted = false; };
   }, [area, step, verified]);
   useEffect(() => {
@@ -66,10 +68,6 @@ function App() {
     setNotice(text);
     setNoticeType(type);
   };
-
-  async function refreshQueue() {
-    setQueue(await getReports({ queue: true }));
-  }
 
   async function refreshCitizenReports() {
     if (!verified || !phone) { setCitizenReports([]); return; }
@@ -103,7 +101,7 @@ function App() {
       setVerified(true);
       setStep(2);
       announce(result.message || MESSAGES.verified, "success");
-      await Promise.all([getReports({ phone }).then(setCitizenReports), refreshQueue()]);
+      await getReports({ phone }).then(setCitizenReports);
     } catch (error) {
       const expired = challenge && Date.now() >= challenge.expiresAt;
       announce(expired ? "انتهت صلاحية الرمز. اطلب رمزاً جديداً." : error.message, "error");
@@ -128,6 +126,7 @@ function App() {
         return;
       }
       const preview = URL.createObjectURL(file);
+      previewUrls.current.add(preview);
       next.push({ file, name: file.name, type: file.type, preview, existing: false });
     }
     setCurrent(next);
@@ -139,32 +138,52 @@ function App() {
     if (photos.length === 0) { logPhotoValidationFailure("Submission blocked: no photos selected."); announce(MESSAGES.missingPhoto, "error"); return; }
     if (photos.length > 5) { logPhotoValidationFailure("Submission blocked: more than five photos selected."); announce(MESSAGES.tooManyPhotos, "error"); return; }
     if (score === null) { announce("يرجى اختيار درجة الانزعاج من 1 إلى 5.", "error"); return; }
+    if (!isValidPhone(phone)) { announce(MESSAGES.invalidPhone, "error"); setStep(1); return; }
+    if (!isValidFullName(fullName)) { announce(MESSAGES.invalidFullName, "error"); return; }
     try {
-      const result = await createReport({ phone, area: area.trim(), category, issuePreset, description, score, photos });
-      announce(result.message, "success");
+      const result = await createReport({ phone, fullName: fullName.trim(), area: area.trim(), category, issuePreset, description, score, photos });
+      announce(citizenConfirmation(result.report), "success");
+      releasePhotos(photos);
       setPhotos([]);
       setDescription("");
       setIssuePreset("");
-      await Promise.all([refreshCitizenReports(), refreshQueue()]);
+      await refreshCitizenReports();
       setStep(2);
     } catch (error) {
+      if (handleVerificationFailure(error)) return;
       announce(error.message, "error");
     }
   }
 
   async function confirm(caseId) {
+    if (citizenReports.some((report) => report.case_id === caseId)) {
+      announce("هذا بلاغك، لا يمكنك تأكيده.", "error");
+      return;
+    }
     try {
-      const result = await confirmReport(caseId, phone);
-      announce(result.message, "success");
-      await Promise.all([refreshCitizenReports(), refreshQueue()]);
-      setAreaReports(await getReports({ area: area.trim() }));
+      const result = await confirmReport(caseId, phone, area.trim());
+      announce(citizenConfirmation(result.report), "success");
+      await refreshCitizenReports();
+      setAreaReports(await getOpenReports(area.trim(), phone));
     } catch (error) {
+      if (handleVerificationFailure(error)) return;
       announce(error.message, "error");
+      if (error.status === 409 && area.trim()) getOpenReports(area.trim(), phone).then(setAreaReports).catch(() => {});
     }
   }
 
+  function handleVerificationFailure(error) {
+    if (error.status !== 401) return false;
+    setVerified(false);
+    setChallenge(null);
+    setSmsCode("");
+    setStep(1);
+    announce("انتهى التحقق من رقم الهاتف. يرجى طلب رمز جديد للمتابعة.", "error");
+    return true;
+  }
+
   function openEdit(report) {
-    if (report.status !== "Suggested Triage") return;
+    if (!canEditCitizenReport(report)) return;
     setEditingId(report.case_id);
     setEditForm({
       area: report.area,
@@ -208,7 +227,8 @@ function App() {
       setEditingId(null);
       setEditForm(null);
       announce("تم حفظ التعديل.", "success");
-      await Promise.all([refreshCitizenReports(), refreshQueue(), area ? getReports({ area: area.trim() }).then(setAreaReports) : Promise.resolve()]);
+      releasePhotos(editForm.photos);
+      await Promise.all([refreshCitizenReports(), area ? getOpenReports(area.trim(), phone).then(setAreaReports) : Promise.resolve()]);
     } catch (error) {
       announce(error.message, "error");
     }
@@ -220,21 +240,26 @@ function App() {
       setEditingId(null);
       setEditForm(null);
       announce("تم سحب البلاغ.", "success");
-      await Promise.all([refreshCitizenReports(), refreshQueue(), area ? getReports({ area: area.trim() }).then(setAreaReports) : Promise.resolve()]);
+      releasePhotos(editForm?.photos ?? []);
+      await Promise.all([refreshCitizenReports(), area ? getOpenReports(area.trim(), phone).then(setAreaReports) : Promise.resolve()]);
     } catch (error) {
       announce(error.message, "error");
     }
   }
 
-  async function approve(caseId) {
-    try {
-      await approveReport(caseId);
-      announce("اعتمد موظف البلدية إرسال المهمة. أصبح التعديل والسحب مقفلين.", "success");
-      await Promise.all([refreshCitizenReports(), refreshQueue()]);
-      if (area.trim()) setAreaReports(await getReports({ area: area.trim() }));
-    } catch (error) {
-      announce(error.message, "error");
+  function releasePreview(preview) {
+    if (previewUrls.current.has(preview)) {
+      URL.revokeObjectURL(preview);
+      previewUrls.current.delete(preview);
     }
+  }
+
+  function releasePhotos(items) {
+    items.forEach((photo) => releasePreview(photo.preview));
+  }
+
+  function citizenConfirmation(report) {
+    return `تم الحفظ. رقم البلاغ: ${displayReportId(report.case_id)}. الحالة: ${citizenStatusLabel(report.status)}.`;
   }
 
   return <div className="page-shell min-h-screen" dir="rtl">
@@ -246,13 +271,14 @@ function App() {
 
     <main id="top">
       <section className="hero">
-        <div className="hero-copy"><p className="eyebrow">نسمع الحي ونتابع الحل</p><h1>خلّي مشكلة الحي<br/><em>توصل لمكانها.</em></h1><p className="hero-sub">بلّغ عن مشكلة يومية، أو أكّد بلاغاً مفتوحاً في منطقتك. موظفو البلدية يراجعون كل مهمة قبل إرسالها.</p><div className="hero-actions"><a className="button button-primary" href="#wizard"><Icon name="add"/>إرسال بلاغ</a><button className="button button-outline" onClick={() => setMyReportsOpen(true)}><Icon name="case"/>بلاغاتي <span className="count-pill">{citizenReports.length}</span></button></div></div>
-        <div className="hero-art" aria-hidden="true"><div className="sun"/><div className="skyline skyline-back"><i/><i/><i/><i/></div><div className="skyline skyline-front"><i/><i/><i/></div><div className="street"/><div className="hero-note"><span className="note-icon"><Icon name="check"/></span><span><b>كل بلاغ له متابعة</b><small>والإغلاق يحتاج إثباتاً ومراجعة</small></span></div></div>
+        <div className="hero-copy"><p className="eyebrow">معاً لحيّ أفضل</p><h1>خلّي مشكلة الحي<br/><em>توصل لمكانها.</em></h1><p className="hero-sub">أرسل بلاغاً عن مشكلة يومية، أو أكّد بلاغاً مفتوحاً في منطقتك، وتابع حالته بسهولة.</p><div className="hero-actions"><a className="button button-primary" href="#wizard"><Icon name="add"/>إرسال بلاغ</a><button className="button button-outline" onClick={() => setMyReportsOpen(true)}><Icon name="case"/>بلاغاتي <span className="count-pill">{citizenReports.length}</span></button></div></div>
+        <div className="hero-art" aria-hidden="true"><div className="sun"/><div className="skyline skyline-back"><i/><i/><i/><i/></div><div className="skyline skyline-front"><i/><i/><i/></div><div className="street"/><div className="hero-note"><span className="note-icon"><Icon name="check"/></span><span><b>كل بلاغ له متابعة</b><small>تابع آخر حالة من «بلاغاتي»</small></span></div></div>
       </section>
 
       <section className="wizard-card" id="wizard">
         <div className="wizard-heading"><div><p className="eyebrow">خطوة بخطوة</p><h2>{step === 1 ? "تحقق من رقم الهاتف" : step === 2 ? "اختر المنطقة وراجع البلاغات" : "أضف تفاصيل المشكلة"}</h2></div><span className="step-tag">الخطوة {STEP_NUMBERS[step]} من ٣</span></div>
         <div className="wizard-progress" aria-label={`الخطوة ${STEP_NUMBERS[step]} من ٣`}>{[1, 2, 3].map((number) => <i key={number} className={number <= step ? "active" : ""}/>)}</div>
+        <div className="scope-warning" role="note">تنبيه: هذا النظام مخصص للبلاغات اليومية المحددة في القائمة فقط. في حال وجود خطر يهدد السلامة العامة اتصل فوراً بالطوارئ (الشرطة: 100، الإسعاف: 101، الدفاع المدني: 102)، وللطلبات الأخرى خارج القائمة يرجى مراجعة مكتب البلدية شخصياً.</div>
 
         {step === 1 && <section className="wizard-step">
           <p className="step-copy">استخدم رقم هاتف للتحقق ومتابعة بلاغاتك.</p>
@@ -267,12 +293,13 @@ function App() {
         {step === 2 && <section className="wizard-step" id="area-step">
           <p className="step-copy">اختر منطقتك لعرض البلاغات المفتوحة التي يمكن تأكيدها.</p>
           <div className="area-row"><label className="field"><span>المنطقة</span><input list="areas" value={area} onChange={(event) => setArea(event.target.value)} placeholder="اكتب اسم المنطقة"/><datalist id="areas"><option value="وسط البلد"/><option value="حيّ النخيل"/><option value="حيّ الزيتون"/></datalist></label><span className="area-count"><Icon name="pin"/>{matching.length} بلاغ مفتوح</span></div>
-          {matching.length > 0 ? <div className="open-reports"><div className="section-line"><h3>بلاغات مفتوحة في {area}</h3><span>يمكنك التأكيد من دون صورة جديدة</span></div>{matching.map((report) => <article className="open-report" key={report.case_id}><img src={report.photos[0]?.file_url} alt="صورة البلاغ"/><div className="open-report-info"><div className="report-topline"><b>{report.case_id}</b><Status status={report.status}/></div><strong>{CATEGORY_LABELS[report.category]} · {report.issue_preset}</strong>{report.description && <p>{report.description}</p>}<small>{report.confirmation_count ?? 0} تأكيدات</small></div><button className="button button-outline" onClick={() => confirm(report.case_id)}><Icon name="confirm"/>أكّد البلاغ</button></article>)}</div> : <div className="empty-area"><span><Icon name="search"/></span><b>لا توجد بلاغات مفتوحة في هذه المنطقة</b><small>يمكنك المتابعة لإرسال بلاغ جديد.</small></div>}
+          {matching.length > 0 ? <div className="open-reports"><div className="section-line"><h3>بلاغات مفتوحة في {area}</h3><span>يمكنك التأكيد من دون صورة جديدة</span></div>{matching.map((report) => { const ownReport = citizenReports.some((item) => item.case_id === report.case_id); const alreadyConfirmed = report.already_confirmed === true; return <article className="open-report" key={report.case_id}><img src={report.photos[0]?.file_url} alt="صورة البلاغ"/><div className="open-report-info"><div className="report-topline"><b>{displayReportId(report.case_id)}</b><Status status={report.status}/></div><strong>{CATEGORY_LABELS[report.category]} · {report.issue_preset}</strong>{report.description && <p>{report.description}</p>}<small>{report.confirmation_count ?? 0} تأكيدات</small>{ownReport && <small className="self-confirm-note">هذا بلاغك، لا يمكنك تأكيده.</small>}{alreadyConfirmed && <small className="already-confirmed-note" role="status">سبق أن أكدت هذا البلاغ.</small>}</div><button className="button button-outline" disabled={ownReport || alreadyConfirmed} aria-label={ownReport ? "هذا بلاغك، لا يمكنك تأكيده" : alreadyConfirmed ? "سبق أن أكدت هذا البلاغ" : "تأكيد البلاغ"} onClick={() => confirm(report.case_id)}><Icon name="confirm"/>{ownReport ? "بلاغك" : alreadyConfirmed ? "تم التأكيد" : "أكّد البلاغ"}</button></article>; })}</div> : <div className="empty-area"><span><Icon name="search"/></span><b>لا توجد بلاغات مفتوحة في هذه المنطقة</b><small>يمكنك المتابعة لإرسال بلاغ جديد.</small></div>}
           <div className="wizard-actions"><button className="button button-quiet" onClick={() => setStep(1)}><Icon name="back"/>الخطوة السابقة</button><button className="button button-primary" onClick={() => { if (!area.trim()) announce("يرجى اختيار المنطقة.", "error"); else { announce(""); setStep(3); } }}>متابعة إلى تفاصيل البلاغ<Icon name="next"/></button></div>
         </section>}
 
         {step === 3 && <section className="wizard-step">
           <form className="report-form" onSubmit={submit}>
+            <label className="field full-name-field"><span>الاسم الرباعي</span><input autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="اكتب الاسم الأول واسم الأب والجد والعائلة" aria-describedby="full-name-hint"/><small id="full-name-hint">يُطلب الاسم كاملاً لإرسال البلاغ.</small></label>
             <div className="section-line"><h3>ما المشكلة؟</h3><span>اختر نوعاً ووصفاً من القائمة</span></div>
             <div className="category-grid">{Object.entries(CATEGORY_LABELS).map(([value, label]) => <button type="button" key={value} onClick={() => { setCategory(value); setIssuePreset(""); }} className={category === value ? "category-card chosen" : "category-card"}><span className="category-icon"><Icon name={value === "Sanitation" ? "sanitation" : value === "Electricity" ? "electricity" : "maintenance"}/></span><span>{label}</span>{category === value && <i><Icon name="check"/></i>}</button>)}</div>
             <div className="field-row"><label className="field"><span>وصف المشكلة من القائمة</span><select value={issuePreset} onChange={(event) => setIssuePreset(event.target.value)}><option value="">اختر وصف المشكلة</option>{selectedCategoryPresets.map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="اكتب تفاصيل إضافية إن وجدت"/></label></div>
@@ -280,23 +307,19 @@ function App() {
             <div className="score-grid">{Object.entries(SCORE_LABELS).map(([value, label]) => <label className={score === value ? "score-option selected" : "score-option"} key={value}><input type="radio" name="discomfort" value={value} checked={score === value} onChange={(event) => setScore(event.target.value)}/><span className="score-number">{Number(value).toLocaleString("ar")}</span><span className="score-description">{label}</span></label>)}</div>
             <div className="section-line section-next"><h3>صور المشكلة</h3><span aria-live="polite">{photos.length} / 5 · من صورة إلى ٥ صور</span></div>
             <label className="upload-zone"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], photos, setPhotos); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>اختر صوراً واضحة للمشكلة</b><small>JPG أو PNG أو WEBP أو GIF · الحد الأقصى ٥ صور</small></label>
-            {photos.length > 0 && <div className="photo-list" aria-live="polite">{photos.map((photo, index) => <div key={`${photo.name}-${index}`}><img src={photo.preview} alt={`صورة البلاغ ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setPhotos(photos.filter((_, current) => current !== index))} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div>}
+            {photos.length > 0 && <div className="photo-list" aria-live="polite">{photos.map((photo, index) => <div key={`${photo.name}-${index}`}><img src={photo.preview} alt={`صورة البلاغ ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => { releasePreview(photo.preview); setPhotos(photos.filter((_, current) => current !== index)); }} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div>}
             <div className="wizard-actions"><button type="button" className="button button-quiet" onClick={() => setStep(2)}><Icon name="back"/>الخطوة السابقة</button><button className="button button-primary"><Icon name="send"/>إرسال البلاغ</button></div>
           </form>
         </section>}
         {notice && <div className={`notice ${noticeType}`} role="status">{notice}</div>}
       </section>
 
-      <section className="queue-card">
-        <div className="section-line"><div><p className="eyebrow">قائمة البلدية</p><h2>الفرز المقترح</h2></div><span>{queue.length} بلاغات بانتظار مراجعة البلدية</span></div>
-        {queue.length === 0 ? <div className="empty-queue"><span><Icon name="queue"/></span><b>لا توجد بلاغات في الفرز المقترح</b><small>ستظهر البلاغات الجديدة هنا بعد إرسالها.</small></div> : <div className="queue-list">{queue.map((report) => <article className="queue-row" key={report.case_id}><span className="queue-rank">{report.queue_rank}</span><div className="queue-main"><div className="report-topline"><b>{report.case_id}</b><Status status={report.status}/></div><strong>{CATEGORY_LABELS[report.category]} · {report.issue_preset}</strong><small>{report.area} · درجة الانزعاج {report.discomfort_score} · {report.confirmation_count ?? 0} تأكيدات</small></div><button className="button button-outline" onClick={() => approve(report.case_id)}><Icon name="check"/>اعتماد الإرسال</button></article>)}</div>}
-      </section>
-      <footer><span>بلدي <i>•</i> مساحة تجريبية محلية</span><span>لا يُغلق أي بلاغ من دون صورة بعد الإصلاح وموافقة موظف البلدية.</span></footer>
+      <footer><span>بلدي <i>•</i> مساحة تجريبية محلية</span><span>يمكنك متابعة حالة بلاغاتك من «بلاغاتي».</span></footer>
     </main>
 
-    {myReportsOpen && <Modal title="بلاغاتي" onClose={() => setMyReportsOpen(false)}><div className="modal-intro">البلاغات المرتبطة برقم الهاتف الموثق.</div>{citizenReports.length === 0 ? <div className="modal-empty"><Icon name="case"/><b>ما أرسلت أي بلاغ بعد</b><small>ابدأ بإنشاء بلاغ جديد وسيظهر هنا.</small></div> : <div className="my-report-list">{citizenReports.map((report) => <article className="my-report-row" key={report.case_id}><div className="my-report-summary"><div className="report-topline"><b>{report.case_id}</b><Status status={report.status}/></div><strong>{report.issue_preset}</strong><small>{report.area} · {CATEGORY_LABELS[report.category]}</small></div>{report.status === "Suggested Triage" && <button className="icon-button edit-button" onClick={() => openEdit(report)} aria-label={`تعديل البلاغ ${report.case_id}`} title="تعديل البلاغ"><Icon name="edit"/></button>}</article>)}</div>}</Modal>}
+    {myReportsOpen && <Modal title="بلاغاتي" onClose={() => setMyReportsOpen(false)}><div className="modal-intro">تابع حالة البلاغات المرتبطة برقم الهاتف الموثق.</div>{citizenReports.length === 0 ? <div className="modal-empty"><Icon name="case"/><b>ما أرسلت أي بلاغ بعد</b><small>ابدأ بإنشاء بلاغ جديد وسيظهر هنا.</small></div> : <div className="my-report-list">{citizenReports.map((report) => <article className="my-report-row" key={report.case_id}><div className="my-report-summary"><div className="report-topline"><b>{displayReportId(report.case_id)}</b><Status status={report.status}/></div><strong>{report.issue_preset}</strong><small>{report.area} · {CATEGORY_LABELS[report.category]}</small></div>{canEditCitizenReport(report) && <button className="icon-button edit-button" onClick={() => openEdit(report)} aria-label={`تعديل البلاغ ${displayReportId(report.case_id)}`} title="تعديل البلاغ"><Icon name="edit"/></button>}</article>)}</div>}</Modal>}
 
-    {editingId && editForm && <Modal title={`تعديل البلاغ ${editingId}`} onClose={() => { setEditingId(null); setEditForm(null); }}><form className="edit-form" onSubmit={saveEdit}><label className="field"><span>المنطقة</span><input value={editForm.area} onChange={(event) => setEditForm({ ...editForm, area: event.target.value })}/></label><label className="field"><span>تصنيف المشكلة</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value, issuePreset: "" })}>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label className="field"><span>وصف المشكلة من القائمة</span><select value={editForm.issuePreset} onChange={(event) => setEditForm({ ...editForm, issuePreset: event.target.value })}><option value="">اختر وصف المشكلة</option>{(ISSUE_PRESETS[editForm.category] ?? []).map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><textarea rows="3" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}/></label><label className="field"><span>درجة الانزعاج</span><select value={editForm.score} onChange={(event) => setEditForm({ ...editForm, score: event.target.value })}>{Object.entries(SCORE_LABELS).map(([value, label]) => <option value={value} key={value}>{value} — {label}</option>)}</select></label><div className="section-line"><h3>الصور</h3><span aria-live="polite">{editForm.photos.length} / 5</span></div><label className="upload-zone compact-upload"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], editForm.photos, (value) => setEditForm({ ...editForm, photos: value })); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>إضافة صور</b></label><div className="photo-list">{editForm.photos.map((photo, index) => <div key={`${photo.photo_id ?? photo.name}-${index}`}><img src={photo.preview} alt={`صورة ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => setEditForm({ ...editForm, photos: editForm.photos.filter((_, current) => current !== index) })} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div><div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => withdraw(editingId)}><Icon name="withdraw"/>سحب البلاغ</button><button className="button button-primary"><Icon name="save"/>حفظ التعديل</button></div></form></Modal>}
+    {editingId && editForm && <Modal title={`تعديل البلاغ ${displayReportId(editingId)}`} onClose={() => { releasePhotos(editForm.photos); setEditingId(null); setEditForm(null); }}><form className="edit-form" onSubmit={saveEdit}><label className="field"><span>المنطقة</span><input value={editForm.area} onChange={(event) => setEditForm({ ...editForm, area: event.target.value })}/></label><label className="field"><span>تصنيف المشكلة</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value, issuePreset: "" })}>{Object.entries(CATEGORY_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label className="field"><span>وصف المشكلة من القائمة</span><select value={editForm.issuePreset} onChange={(event) => setEditForm({ ...editForm, issuePreset: event.target.value })}><option value="">اختر وصف المشكلة</option>{(ISSUE_PRESETS[editForm.category] ?? []).map((preset) => <option key={preset} value={preset}>{preset}</option>)}</select></label><label className="field"><span>تفاصيل إضافية <small>اختياري</small></span><textarea rows="3" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}/></label><label className="field"><span>درجة الانزعاج</span><select value={editForm.score} onChange={(event) => setEditForm({ ...editForm, score: event.target.value })}>{Object.entries(SCORE_LABELS).map(([value, label]) => <option value={value} key={value}>{value} — {label}</option>)}</select></label><div className="section-line"><h3>الصور</h3><span aria-live="polite">{editForm.photos.length} / 5</span></div><label className="upload-zone compact-upload"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.gif" multiple onChange={async (event) => { await addFiles([...event.target.files], editForm.photos, (value) => setEditForm({ ...editForm, photos: value })); event.target.value = ""; }}/><span className="upload-icon"><Icon name="upload"/></span><b>إضافة صور</b></label><div className="photo-list">{editForm.photos.map((photo, index) => <div key={`${photo.photo_id ?? photo.name}-${index}`}><img src={photo.preview} alt={`صورة ${index + 1}`}/><span>{photo.name}</span><button type="button" onClick={() => { releasePreview(photo.preview); setEditForm({ ...editForm, photos: editForm.photos.filter((_, current) => current !== index) }); }} aria-label={`حذف صورة ${index + 1}`}><Icon name="close"/></button></div>)}</div><div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => withdraw(editingId)}><Icon name="withdraw"/>سحب البلاغ</button><button className="button button-primary"><Icon name="save"/>حفظ التعديل</button></div></form></Modal>}
 
   </div>;
 }
@@ -312,6 +335,10 @@ function logPhotoValidationFailure(validation) {
   });
 }
 
+function displayReportId(caseId) {
+  return String(caseId ?? "").replace(/^REP-/, "REP-");
+}
+
 function Modal({ title, onClose, children }) {
   useEffect(() => {
     function onKeyDown(event) { if (event.key === "Escape") onClose(); }
@@ -322,9 +349,10 @@ function Modal({ title, onClose, children }) {
 }
 
 function Status({ status }) {
-  const labels = { "Suggested Triage": "الفرز المقترح", "Clerk Approved": "معتمد للإرسال", Closed: "مغلق", Withdrawn: "مسحوب" };
-  const icon = status === "Suggested Triage" ? "clock" : status === "Clerk Approved" ? "check" : status === "Closed" ? "lock" : "withdraw";
-  return <span className={`status status-${status === "Suggested Triage" ? "suggested" : status === "Clerk Approved" ? "approved" : status === "Closed" ? "closed" : "withdrawn"}`}><Icon name={icon}/>{labels[status] ?? status}</span>;
+  const label = citizenStatusLabel(status);
+  const kind = label === "معتمد" ? "approved" : label === "مغلق" ? "closed" : label === "مسحوب" ? "withdrawn" : "review";
+  const icon = kind === "approved" ? "check" : kind === "closed" ? "lock" : kind === "withdrawn" ? "withdraw" : "clock";
+  return <span className={`status status-${kind}`}><Icon name={icon}/>{label}</span>;
 }
 
 function Icon({ name }) {
@@ -339,7 +367,6 @@ function Icon({ name }) {
     back: <path d="m15 18-6-6 6-6"/>, next: <path d="m9 18 6-6-6-6"/>, upload: <><path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v4h16v-4"/></>, close: <path d="m18 6-12 12M6 6l12 12"/>,
     case: <><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18m-11 0v2h4v-2"/></>, save: <><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></>,
     withdraw: <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></>, search: <><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></>,
-    queue: <><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></>,
   };
   return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }

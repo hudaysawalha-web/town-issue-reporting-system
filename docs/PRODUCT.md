@@ -18,10 +18,11 @@ Arabic platform for everyday town problems so citizens report once, avoid duplic
 | Word | Meaning |
 |---|---|
 | Report | A citizen submission for an everyday town issue in an allowed category, given a unique report ID. |
-| Confirm | Linking a citizen's confirmation to an existing open report in the same area via its report ID without a new photo or duplicate record to boost priority and update the queue estimate |
-| Suggested Triage | Advisory system sorting (category, urgency, department) that never dispatches a task without city clerk approval |
-| Proof of Closure | Mandatory rule blocking report closure until an "after" photo is uploaded and approved by a city clerk against the "before" photo |
-| Queue Estimate | Approximate count of open reports ahead in the same department, shown for transparency rather than as a fixed deadline |
+| Confirm | A citizen endorsement of an existing open report in the same area via its report ID. |
+| Suggested Triage | Advisory system sorting (category, urgency, department) that never dispatches a task without city clerk approval. |
+| Proof of Closure | Visual verification required before closing a report. |
+| Queue Estimate | Approximate count of open reports ahead in the same department, shown for transparency rather than as a fixed deadline. |
+| Verified Citizen | A reporter or confirmer who has passed the required identity check. |
 
 
 ## Not our goals

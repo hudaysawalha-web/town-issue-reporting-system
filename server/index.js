@@ -74,22 +74,36 @@ export function createApp({ dataDir = path.join(here, "data"), uploadDir = path.
   const otpChallenges = new Map();
   const verifiedPhones = new Set();
   const uploadPath = db.uploadDir ?? uploadDir;
+  let verifiedPhonesLoaded = false;
 
   app.locals.storage = db;
   app.locals.verifiedPhones = verifiedPhones;
   app.use(express.json({ limit: "256kb" }));
   app.use(async (_request, _response, next) => {
-    try { await db.initialize(); next(); } catch (error) { next(error); }
+    try {
+      await db.initialize();
+      if (!verifiedPhonesLoaded) {
+        const state = await db.read();
+        for (const phone of state.verifiedPhones ?? []) if (isValidPhone(phone)) verifiedPhones.add(normalizePhone(phone));
+        verifiedPhonesLoaded = true;
+      }
+      next();
+    } catch (error) { next(error); }
   });
   app.use("/uploads", express.static(uploadPath, { fallthrough: false, maxAge: "1h" }));
 
-  app.post("/api/otp/request", (request, response) => {
+  app.post("/api/otp/request", async (request, response, next) => {
     const phone = normalizePhone(request.body?.phone);
     const generated = createSmsChallenge(phone, Date.now(), randomInt(0, 1_000_000));
     if (!generated.ok) return sendFailure(response, generated, 400);
     otpChallenges.set(phone, generated.challenge);
     verifiedPhones.delete(phone);
-    return response.status(200).json({ ok: true, code: generated.challenge.code, expiresAt: generated.challenge.expiresAt, expiresInSeconds: 120 });
+    try {
+      await db.mutate((state) => {
+        state.verifiedPhones = (state.verifiedPhones ?? []).filter((verifiedPhone) => normalizePhone(verifiedPhone) !== phone);
+      });
+      return response.status(200).json({ ok: true, code: generated.challenge.code, expiresAt: generated.challenge.expiresAt, expiresInSeconds: 120 });
+    } catch (error) { return next(error); }
   });
 
   app.post("/api/otp/verify", async (request, response, next) => {
@@ -102,10 +116,14 @@ export function createApp({ dataDir = path.join(here, "data"), uploadDir = path.
       return response.status(401).json({ message: "الرمز غير صحيح أو انتهت صلاحيته." });
     }
     otpChallenges.delete(phone);
-    verifiedPhones.add(phone);
     try {
-      const state = await db.read();
-      return response.json({ ok: true, message: MESSAGES.verified, verifiedAccount: state.accountPhones?.includes(phone) ?? false });
+      const state = await db.mutate((current) => {
+        current.verifiedPhones ??= [];
+        if (!current.verifiedPhones.includes(phone)) current.verifiedPhones.push(phone);
+        return { verifiedAccount: current.accountPhones?.includes(phone) ?? false };
+      });
+      verifiedPhones.add(phone);
+      return response.json({ ok: true, message: MESSAGES.verified, verifiedAccount: state.verifiedAccount });
     } catch (error) { return next(error); }
   });
 
@@ -126,17 +144,17 @@ export function createApp({ dataDir = path.join(here, "data"), uploadDir = path.
     try {
       const state = await db.read();
       const phone = request.query.phone ? normalizePhone(request.query.phone) : "";
-      if (phone) {
-        if (!verifiedPhones.has(phone)) return response.status(401).json({ message: "يرجى التحقق من رقم الهاتف أولاً." });
-        return response.json(state.reports.filter((report) => report.phone_number === phone).map((report) => publicReport(report)));
-      }
+      const area = String(request.query.area ?? "").trim();
+      const verifiedPhone = phone && verifiedPhones.has(phone) ? phone : "";
+      if (phone && !area && !verifiedPhone) return response.status(401).json({ message: "يرجى التحقق من رقم الهاتف أولاً." });
+      if (phone && !area) return response.json(state.reports.filter((report) => normalizePhone(report.phone_number) === phone).map((report) => publicReport(report)));
       if (request.query.queue === "true") {
         return response.json(rankSuggestedQueue(state.reports).filter((report) => report.status === "Suggested Triage").map((report) => publicReport(report, { includeRank: true })));
       }
-      const area = String(request.query.area ?? "").trim();
       const open = area ? findOpenByArea(state.reports, area) : rankSuggestedQueue(state.reports).filter((report) => report.status !== "Closed" && report.status !== "Withdrawn");
       return response.json(open.map((report) => ({
         ...publicReport(report),
+        already_confirmed: Boolean(verifiedPhone && (state.confirmations ?? []).some((confirmation) => confirmation.case_id === report.case_id && normalizePhone(confirmation.phone_number) === verifiedPhone)),
         photos: (report.photos ?? []).filter((photo) => photo.stage === "before").map((photo) => ({ photo_id: photo.photo_id, case_id: photo.case_id, stage: photo.stage, file_url: photo.file_url })),
       })));
     } catch (error) { return next(error); }
@@ -154,13 +172,14 @@ export function createApp({ dataDir = path.join(here, "data"), uploadDir = path.
       }
 
       const outcome = await db.mutate(async (state) => {
-        const nextCaseId = `CASE-${String(Number(state.counter || 0) + 1).padStart(3, "0")}`;
+        const nextCaseId = `REP-${String(Number(state.counter || 0) + 1).padStart(3, "0")}`;
         const names = files.map((file, index) => {
           const kind = detectImageType(file.buffer);
           return { kind, name: `${nextCaseId}-${index + 1}-${crypto.randomUUID()}.${kind.extension}` };
         });
         const result = await submitReport({
           phone,
+          fullName: String(request.body?.fullName ?? "").trim(),
           verified: true,
           area: String(request.body?.area ?? "").trim(),
           category: request.body?.category,
@@ -182,8 +201,8 @@ export function createApp({ dataDir = path.join(here, "data"), uploadDir = path.
     try {
       const phone = normalizePhone(request.body?.phone);
       if (!verifiedPhones.has(phone)) return response.status(401).json({ message: "يرجى التحقق من رقم الهاتف أولاً." });
-      const result = await db.mutate((state) => confirmReport(request.params.id, phone, true, state));
-      if (!result.ok) return sendFailure(response, result, 404);
+      const result = await db.mutate((state) => confirmReport(request.params.id, phone, true, state, request.body?.area));
+      if (!result.ok) return sendFailure(response, result, result.ruleId === "R3" ? 409 : 404);
       return response.json({ ...result, report: publicReport(result.report) });
     } catch (error) { return next(error); }
   });

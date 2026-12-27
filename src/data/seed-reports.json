@@ -2,7 +2,7 @@
   "counter": 2,
   "reports": [
     {
-      "case_id": "CASE-001",
+      "case_id": "REP-001",
       "phone_number": "0000000001",
       "area": "وسط البلد",
       "category": "Sanitation",
@@ -11,13 +11,13 @@
       "description": "حاوية ممتلئة قرب الساحة",
       "status": "Suggested Triage",
       "confirmation_count": 1,
-      "photos": [{ "photo_id": "CASE-001-P1", "case_id": "CASE-001", "stage": "before", "file_url": "/uploads/test-before.jpg" }],
+      "photos": [{ "photo_id": "REP-001-P1", "case_id": "REP-001", "stage": "before", "file_url": "/uploads/test-before.jpg" }],
       "created_at": "2026-12-25T10:00:00.000Z",
       "sla_alert_at": "2026-12-26T22:00:00.000Z",
       "sla_review_by": "2026-12-28T10:00:00.000Z"
     },
     {
-      "case_id": "CASE-002",
+      "case_id": "REP-002",
       "phone_number": "0000000002",
       "area": "وسط البلد",
       "category": "Electricity",
@@ -26,7 +26,7 @@
       "description": "مصباح شارع لا يعمل",
       "status": "Suggested Triage",
       "confirmation_count": 0,
-      "photos": [{ "photo_id": "CASE-002-P1", "case_id": "CASE-002", "stage": "before", "file_url": "/uploads/test-lamp.jpg" }],
+      "photos": [{ "photo_id": "REP-002-P1", "case_id": "REP-002", "stage": "before", "file_url": "/uploads/test-lamp.jpg" }],
       "created_at": "2026-12-25T11:00:00.000Z",
       "sla_alert_at": "2026-12-25T14:00:00.000Z",
       "sla_review_by": "2026-12-25T15:00:00.000Z"
